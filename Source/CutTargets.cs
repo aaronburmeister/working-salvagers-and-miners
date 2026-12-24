@@ -1,9 +1,7 @@
 using System;
-using System.Linq;
 using Barotrauma;
 using Barotrauma.Items.Components;
 using Microsoft.Xna.Framework;
-using Voronoi2;
 
 namespace SalvagersFindWrecks;
 
@@ -18,6 +16,8 @@ public abstract record CutTarget
     public virtual float Distance(Vector2 toTarget) => toTarget.Length();
     /// <summary>The direction that leads away from it.</summary>
     public virtual Vector2 Away(Vector2 fromTarget) => fromTarget.LengthSquared() > 1 ? Vector2.Normalize(fromTarget) : Vector2.UnitY;
+    /// <summary>Whether to wait until somebody's standing guard.</summary>
+    public virtual bool NeedsCover => true;
     /// <summary>Called when it takes way too long.</summary>
     public abstract void GiveUp();
 }
@@ -49,35 +49,15 @@ public sealed record DoorTarget(Door Door) : CutTarget
     private static float Clamp(float value, float min, float max) => min > max ? (min + max) / 2 : MathHelper.Clamp(value, min, max);
 }
 
-/// <summary>A chunk of ice that blocks a cave.</summary>
-public sealed record IceTarget(DestructibleLevelWall Ice, CaveMap Map) : CutTarget
+/// <summary>Ice or crystals that are in the way in a cave.</summary>
+public sealed record ObstacleTarget(Obstacle Obstacle, CaveMap Map) : CutTarget
 {
-    public override bool IsDone => Ice.Destroyed;
-    public override Vector2 Position => Ice.Cells.Count > 0 ? Ice.Cells[0].Center : Ice.WorldPosition;
-
-    public override Vector2 AimPoint(Vector2 from)
-    {
-        Vector2 nearest = Position;
-        foreach (VoronoiCell cell in Ice.Cells)
-        {
-            foreach (GraphEdge edge in cell.Edges)
-            {
-                Vector2 point = NearestOnLine(from, edge.Point1 + cell.Translation, edge.Point2 + cell.Translation);
-                if (Vector2.DistanceSquared(point, from) < Vector2.DistanceSquared(nearest, from)) { nearest = point; }
-            }
-        }
-        return nearest;
-    }
-
+    public override bool IsDone => Obstacle.IsGone;
+    public override bool NeedsCover => Obstacle.TakesTime;
+    public override Vector2 Position => Obstacle.Position;
+    public override Vector2 AimPoint(Vector2 from) => Obstacle.NearestPoint(from);
     // It's faster to go around, or do without, than to keep trying.
-    public override void GiveUp() => Map.Uncuttable.Add(Ice);
-
-    private static Vector2 NearestOnLine(Vector2 p, Vector2 a, Vector2 b)
-    {
-        Vector2 line = b - a;
-        float length = line.LengthSquared();
-        return length < 1 ? a : a + line * MathHelper.Clamp(Vector2.Dot(p - a, line) / length, 0, 1);
-    }
+    public override void GiveUp() => Map.Uncuttable.Add(Obstacle);
 }
 
 /// <summary>A piece of ore that's stuck to a cave wall.</summary>

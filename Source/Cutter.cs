@@ -81,7 +81,7 @@ public sealed class Cutter
 
         // Don't start before the others are ready.
         coverTimer += deltaTime;
-        hasStarted |= coverTimer > MaxWaitForCover || isCovered(target);
+        hasStarted |= coverTimer > MaxWaitForCover || !target.NeedsCover || isCovered(target);
         if (hasStarted) { timer += deltaTime; }
         if (timer > MaxCuttingTime)
         {

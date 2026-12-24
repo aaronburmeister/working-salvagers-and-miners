@@ -9,8 +9,8 @@ using Voronoi2;
 
 namespace SalvagersFindWrecks;
 
-/// <summary>A place on the way, and the ice that has to be cut to get there, if any.</summary>
-public readonly record struct PathPoint(Vector2 Position, DestructibleLevelWall Ice, bool IsDangerous = false);
+/// <summary>A place on the way, and the ice or crystals that have to be cut to get there, if any.</summary>
+public readonly record struct PathPoint(Vector2 Position, Obstacle Obstacle, bool IsDangerous = false);
 
 /// <summary>
 /// A grid of the water in and around a cave, to find the way through it. The game's own waypoints in caves only roughly follow the tunnels,
@@ -20,8 +20,6 @@ public sealed class CaveMap
 {
     public const float Step = 60;
     private const float Radius = 40; // someone in a diving suit
-    private const float MaxIceHealth = 150; // more than that takes forever
-    private const float IcePenalty = 400; // per step, so a typical chunk is worth a detour of about 30 m
     private const float WallPenalty = 0.5f;
     private const float TroublePenalty = 1500;
     private const float DangerFactor = 10; // gas drains the oxygen tank that much faster
@@ -29,7 +27,7 @@ public sealed class CaveMap
     private const float MaxDangerRadius = 1000; // anything bigger can't be avoided anyway, like the hallucinations in some caves
     private const int MaxSteps = 60000;
 
-    private readonly record struct Cell(bool IsBlocked, DestructibleLevelWall Ice, bool IsDangerous = false);
+    private readonly record struct Cell(bool IsBlocked, Obstacle Obstacle, bool IsDangerous = false);
 
     private static readonly Point[] Directions = { new(1, 0), new(-1, 0), new(0, 1), new(0, -1), new(1, 1), new(1, -1), new(-1, 1), new(-1, -1) };
     private static readonly Vector2[] Probes =
@@ -37,24 +35,28 @@ public sealed class CaveMap
 
     private readonly Dictionary<Point, Cell> cells = new();
     private readonly HashSet<Point> trouble = new();
-    private readonly List<(DestructibleLevelWall ice, Rectangle area)> chunks;
+    private readonly List<Obstacle> obstacles;
 
-    /// <summary>Ice that somebody has tried to cut for a long time, without success.</summary>
-    public readonly HashSet<DestructibleLevelWall> Uncuttable = new();
+    /// <summary>Things that somebody has tried to cut for a long time, without success.</summary>
+    public readonly HashSet<Obstacle> Uncuttable = new();
 
-    // Gas vents, exploding mushrooms, sharp crystals and so on.
+    // Gas vents, exploding mushrooms and so on.
     private readonly List<(Vector2 position, float radius)> dangers;
 
-    public CaveMap(IEnumerable<LevelWall> walls, IEnumerable<(Vector2 position, float radius)> dangers)
+    public CaveMap(IEnumerable<Obstacle> obstacles, IEnumerable<(Vector2 position, float radius)> dangers)
     {
         this.dangers = dangers.ToList();
-        chunks = walls.OfType<DestructibleLevelWall>().Where(w => IsCuttable(w)).Select(w => (w, AreaOf(w))).ToList();
+        this.obstacles = obstacles.ToList();
     }
 
-    /// <summary>Everything in the level that harms people who come near it.</summary>
-    public static IEnumerable<(Vector2 position, float radius)> FindDangers(Level level) =>
+    /// <summary>The map of the caves in a level.</summary>
+    public static CaveMap Of(Level level) =>
+        new(IceChunk.FindAll(level.ExtraWalls).Concat(Shards.FindAll(level.LevelObjectManager.GetAllObjects())), FindDangers(level));
+
+    // Everything that harms people who come near it. Not crystals, because those only do something when they're touched, and they can be cut.
+    private static IEnumerable<(Vector2 position, float radius)> FindDangers(Level level) =>
         level.LevelObjectManager.GetAllObjects().Where(o => o?.Triggers != null).SelectMany(o => o.Triggers)
-            .Where(t => t.PhysicsBody != null && t.PhysicsBody.CollidesWith.HasFlag(Physics.CollisionCharacter) && t.ColliderRadius <= MaxDangerRadius && (t.StatusEffects.Any() || AttacksOf(t).Count > 0))
+            .Where(t => t.PhysicsBody != null && t.PhysicsBody.CollidesWith.HasFlag(Physics.CollisionCharacter) && t.ColliderRadius <= MaxDangerRadius && !Shards.IsSolid(t) && (t.StatusEffects.Any() || AttacksOf(t).Count > 0))
             .Select(t => (t.WorldPosition, t.ColliderRadius));
 
     private static readonly HarmonyLib.AccessTools.FieldRef<LevelTrigger, List<Attack>> AttacksOf = HarmonyLib.AccessTools.FieldRefAccess<LevelTrigger, List<Attack>>("attacks");
@@ -71,17 +73,6 @@ public sealed class CaveMap
     public bool IsSafeShortcut(Vector2 from, List<PathPoint> path, int start, int end) =>
         dangers.Count == 0 || CountDanger(from, path[end].Position) <= Enumerable.Range(start, end - start + 1).Count(i => path[i].IsDangerous);
 
-    // Only the ones that are stuck in place. The chunks that float around in open water will drift off or can be pushed.
-    private static bool IsCuttable(DestructibleLevelWall w) => !w.Destroyed && w.Body.BodyType == BodyType.Static && w.MaxHealth <= MaxIceHealth && w.Cells.Count > 0;
-
-    private static Rectangle AreaOf(DestructibleLevelWall ice)
-    {
-        var corners = ice.Cells.SelectMany(c => c.Edges.SelectMany(e => new[] { e.Point1 + c.Translation, e.Point2 + c.Translation })).ToList();
-        const int margin = 100;
-        int left = (int)corners.Min(c => c.X) - margin, bottom = (int)corners.Min(c => c.Y) - margin;
-        return new Rectangle(left, bottom, (int)corners.Max(c => c.X) + margin - left, (int)corners.Max(c => c.Y) + margin - bottom);
-    }
-
     public static Point CellAt(Vector2 position) => new((int)MathF.Round(position.X / Step), (int)MathF.Round(position.Y / Step));
     public static Vector2 PositionOf(Point cell) => new(cell.X * Step, cell.Y * Step);
 
@@ -90,23 +81,20 @@ public sealed class CaveMap
         if (!cells.TryGetValue(cell, out Cell known))
         {
             Vector2 position = PositionOf(cell);
-            bool isBlocked = Level.Loaded.IsPositionInsideWall(position) || Touches(position, Physics.CollisionLevel, f => f.Body.BodyType == BodyType.Static && !IsChunk(f));
-            DestructibleLevelWall ice = null;
+            bool isBlocked = Level.Loaded.IsPositionInsideWall(position) || Touches(position, Physics.CollisionLevel, f => f.Body.BodyType == BodyType.Static && !IsObstacle(f));
+            Obstacle obstacle = null;
             if (!isBlocked)
             {
-                foreach (var (chunk, area) in chunks)
-                {
-                    if (area.Contains(position) && Touches(position, Physics.CollisionLevel, f => f.Body == chunk.Body)) { ice = chunk; break; }
-                }
+                obstacle = obstacles.FirstOrDefault(o => !o.IsGone && o.Area.Contains(position) && Touches(position, Physics.CollisionLevel, f => o.Has(f.Body)));
             }
-            cells[cell] = known = new Cell(isBlocked, ice, !isBlocked && IsDangerous(position));
+            cells[cell] = known = new Cell(isBlocked, obstacle, !isBlocked && IsDangerous(position));
         }
-        if (known.Ice == null) { return known; }
-        if (known.Ice.Destroyed) { return known with { Ice = null }; }
-        return Uncuttable.Contains(known.Ice) ? new Cell(true, null) : known;
+        if (known.Obstacle == null) { return known; }
+        if (known.Obstacle.IsGone) { return known with { Obstacle = null }; }
+        return Uncuttable.Contains(known.Obstacle) ? new Cell(true, null) : known;
     }
 
-    private bool IsChunk(Fixture f) => f.Body.UserData is VoronoiCell { IsDestructible: true } && chunks.Any(c => c.ice.Body == f.Body);
+    private bool IsObstacle(Fixture f) => f.Body.UserData is VoronoiCell { IsDestructible: true } or LevelObject && obstacles.Any(o => o.Has(f.Body));
 
     // Whether there's anything in the way of someone who's right here.
     private static bool Touches(Vector2 position, Category category, Predicate<Fixture> predicate) =>
@@ -187,7 +175,7 @@ public sealed class CaveMap
         var path = new List<PathPoint>();
         for (Point cell = end; ; cell = cameFrom[cell])
         {
-            path.Add(new PathPoint(PositionOf(cell), Look(cell).Ice, Look(cell).IsDangerous));
+            path.Add(new PathPoint(PositionOf(cell), Look(cell).Obstacle, Look(cell).IsDangerous));
             if (cameFrom[cell] == cell) { break; }
         }
         path.Reverse();
@@ -221,7 +209,7 @@ public sealed class CaveMap
                 // Don't cut corners.
                 if (isDiagonal && (!CanEnter(new(next.X, current.Y), sub) || !CanEnter(new(current.X, next.Y), sub))) { continue; }
                 float length = isDiagonal ? Step * 1.4142f : Step;
-                float cost = costs[current] + length * ((IsNextToWall(next) ? 1 + WallPenalty : 1) + (Look(next).IsDangerous ? DangerFactor - 1 : 0)) + (Look(next).Ice != null ? IcePenalty : 0) + (trouble.Contains(next) ? TroublePenalty : 0);
+                float cost = costs[current] + length * ((IsNextToWall(next) ? 1 + WallPenalty : 1) + (Look(next).IsDangerous ? DangerFactor - 1 : 0)) + (Look(next).Obstacle?.Penalty ?? 0) + (trouble.Contains(next) ? TroublePenalty : 0);
                 if (cost > maxLength || (costs.TryGetValue(next, out float known) && known <= cost)) { continue; }
                 costs[next] = cost;
                 cameFrom[next] = current;

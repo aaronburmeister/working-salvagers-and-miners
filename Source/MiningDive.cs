@@ -14,7 +14,7 @@ public sealed class MiningDive : Dive
     private const float MaxWaitAtMouth = 40;
     private const float MaxTimePerSwim = 240;
     private const float CloseToVein = 450; // near enough to work on it
-    private const float MaxDistanceFromIce = 600;
+    private const float MaxDistanceFromObstacle = 600;
     private const float ReachDistance = 110;
     private const float MaxTimePerPiece = 30;
     private const float CloseToHome = 700;
@@ -104,7 +104,7 @@ public sealed class MiningDive : Dive
         switch (stage)
         {
             case Stage.Leaving:
-                if (TryLeaveHome(deltaTime)) { stage = HasReachedMouth ? Stage.SwimmingToOre : Stage.SwimmingToMouth; }
+                if (TryLeaveHome(deltaTime)) { cutter.HoldWeapon(); stage = HasReachedMouth ? Stage.SwimmingToOre : Stage.SwimmingToMouth; }
                 break;
             case Stage.SwimmingToMouth: SwimToMouth(deltaTime); break;
             case Stage.SwimmingToOre: SwimToOre(deltaTime); break;
@@ -116,43 +116,44 @@ public sealed class MiningDive : Dive
 
     private bool IsCloseTo(Vector2 position, float distance) => Vector2.Distance(character.WorldPosition, position) < distance;
 
-    // Goes one step further on the way through the cave, and cuts any ice that's in the way. Returns false if there's no way.
+    // Goes one step further on the way through the cave, and cuts anything that's in the way. Returns false if there's no way.
     private bool Swim(Vector2 target, float deltaTime, Func<Vector2, bool> isGoal = null)
     {
         // Finish what they started, even if they've drifted a bit.
-        if (cutter.Target is IceTarget { IsDone: false } started && IsCloseTo(started.AimPoint(character.WorldPosition), MaxDistanceFromIce))
+        if (cutter.Target is ObstacleTarget { IsDone: false } started && IsCloseTo(started.AimPoint(character.WorldPosition), MaxDistanceFromObstacle))
         {
-            CutIce(started, deltaTime);
+            Clear(started, deltaTime);
             return true;
         }
-        if (cutter.Target is IceTarget { IsDone: true })
+        if (cutter.Target is ObstacleTarget { IsDone: true } cleared)
         {
-            if (isCutting) { Log("cut through the ice."); }
+            if (isCutting) { Log($"cut through {cleared.Obstacle.Name}."); }
             cutter.Stop();
             isCutting = isGuarding = false;
             swimmer.Reset();
+            cutter.HoldWeapon(); // there's a flashlight on it
         }
         swimTimer += deltaTime;
         if (swimTimer > MaxTimePerSwim) { return false; }
         Vector2 direction = swimmer.GetDirection(character.WorldPosition, target, deltaTime, isGoal);
         if (swimmer.IsStranded) { return false; }
-        if (swimmer.Ice != null)
+        if (swimmer.Obstacle != null)
         {
-            CutIce(new IceTarget(swimmer.Ice, mine.Map), deltaTime);
+            Clear(new ObstacleTarget(swimmer.Obstacle, mine.Map), deltaTime);
             return true;
         }
         Steer(direction * 100);
         return true;
     }
 
-    private void CutIce(IceTarget ice, float deltaTime)
+    private void Clear(ObstacleTarget target, float deltaTime)
     {
-        CutResult result = Cut(ice, deltaTime, mayCut: true, "is cutting through the ice.");
+        CutResult result = Cut(target, deltaTime, mayCut: true, $"is cutting through {target.Obstacle.Name}.");
         if (result is CutResult.Done or CutResult.Failed) { swimmer.Reset(); }
         if (result == CutResult.Failed)
         {
-            Log("couldn't cut through the ice.");
-            mine.Map.Uncuttable.Add(ice.Ice);
+            Log($"couldn't cut through {target.Obstacle.Name}.");
+            mine.Map.Uncuttable.Add(target.Obstacle);
         }
     }
 
@@ -317,6 +318,7 @@ public sealed class MiningDive : Dive
         // Nobody stays behind on their own.
         if (IsTakingPart) { party.GoHome($"{character.Name} is going back"); }
         stage = Stage.Returning;
+        if (character.Submarine != home) { cutter.HoldWeapon(); }
     }
 
     private void Return(float deltaTime)

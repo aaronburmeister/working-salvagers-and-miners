@@ -85,7 +85,7 @@ public sealed class Vein
             if (Vector2.Dot(front - wall.EdgeCenter, normal) < 30 || !Parking.HasClearPath(front, wall.EdgeCenter + normal * 40)) { continue; }
             var way = reach.PathTo(front);
             if (CaveMap.LengthOf(way) > maxLength) { continue; }
-            float score = way.Count(p => p.IsDangerous) + (map.IsDangerous(front) || map.IsDangerous(wall.EdgeCenter) ? 100 : 0) + (preferIce && way.All(p => p.Ice == null) ? 1000 : 0);
+            float score = way.Count(p => p.IsDangerous) + (map.IsDangerous(front) || map.IsDangerous(wall.EdgeCenter) ? 100 : 0) + (preferIce && !way.Any(p => p.Obstacle is IceChunk) ? 1000 : 0);
             if (score >= bestScore) { continue; }
             (best, bestScore) = ((wall, normal, front, way), score);
             if (score == 0) { break; }

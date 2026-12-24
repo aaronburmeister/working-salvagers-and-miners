@@ -24,7 +24,7 @@ public sealed record Mine(Level.Cave Cave, CaveMap Map, Vector2 Spot, Vector2 Mo
     public static Mine Find(Submarine sub, Vector2? start, bool preferIce, Func<Vector2, bool> isOnTheWay)
     {
         Level level = Level.Loaded;
-        var map = new CaveMap(level.ExtraWalls, CaveMap.FindDangers(level));
+        var map = CaveMap.Of(level);
         var caves = level.Caves.Where(c => !c.IsAbyssCave).ToList();
         caves.Shuffle(Rand.RandSync.Unsynced);
         // For testing, start with the ones where it's most likely that there's something to cut.
@@ -43,7 +43,8 @@ public sealed record Mine(Level.Cave Cave, CaveMap Map, Vector2 Spot, Vector2 Mo
             var mine = new Mine(cave, map, spot, FindMeetingPoint(approach), vein, distance + CaveMap.LengthOf(path), CaveMap.EffortOf(approach) + CaveMap.EffortOf(path));
             int danger = approach.Concat(path).Count(p => p.IsDangerous);
             if (danger > 0) { Plugin.Log($"There's no way to avoid all the gas or other dangers in that cave ({danger * CaveMap.Step / 100:0} m of it)."); }
-            int ice = path.Select(p => p.Ice).Where(i => i != null).Distinct().Count();
+            int ice = path.Select(p => p.Obstacle).OfType<IceChunk>().Distinct().Count(), shards = path.Select(p => p.Obstacle).OfType<Shards>().Distinct().Count();
+            if (shards > 0) { Plugin.Log("There are some sharp crystals to clear away."); }
             Plugin.Log($"There's some extra ore in a cave: {vein.Description}, a {mine.Length / 100:0} m swim from where the miners will park" +
                 (ice > 0 ? $", behind {ice} {(ice == 1 ? "chunk" : "chunks")} of ice." : "."));
             return mine;

@@ -12,7 +12,7 @@ public sealed class CaveSwimmer
     private const float Reached = 50;
     private const float LookInterval = 0.3f;
     private const int MaxLookAhead = 25;
-    private const float IceReach = 230;
+    private const float ObstacleReach = 230;
     private const float SnagCheckInterval = 3;
     private const float SnagDistance = 60;
     private const float BackOffTime = 1;
@@ -26,8 +26,8 @@ public sealed class CaveSwimmer
     private Vector2 goal, snagPosition, backOffDirection;
     private float lookTimer, snagTimer, backOffTimer, offTrackTimer;
 
-    /// <summary>The ice that they've run into, if any.</summary>
-    public DestructibleLevelWall Ice { get; private set; }
+    /// <summary>The ice or crystals that they've run into, if any.</summary>
+    public Obstacle Obstacle { get; private set; }
 
     /// <summary>Whether there's no way to get there at all.</summary>
     public bool IsStranded { get; private set; }
@@ -37,21 +37,21 @@ public sealed class CaveSwimmer
     public void Reset()
     {
         path = null;
-        Ice = null;
+        Obstacle = null;
         IsStranded = false;
     }
 
-    /// <summary>The direction to swim in now. Zero if there's ice in the way, or there's no way.</summary>
+    /// <summary>The direction to swim in now. Zero if there's something in the way, or there's no way.</summary>
     public Vector2 GetDirection(Vector2 position, Vector2 to, float deltaTime, Func<Vector2, bool> isGoal = null)
     {
         if (path == null || Vector2.Distance(goal, to) > MaxGoalMovement) { Plan(position, to, isGoal); }
         if (path == null) { IsStranded = true; return Vector2.Zero; }
-        if (Ice is { Destroyed: true }) { Ice = null; }
+        if (Obstacle is { IsGone: true }) { Obstacle = null; }
 
         snagTimer += deltaTime;
         if (snagTimer > SnagCheckInterval)
         {
-            if (Ice == null && Vector2.Distance(snagPosition, position) < SnagDistance)
+            if (Obstacle == null && Vector2.Distance(snagPosition, position) < SnagDistance)
             {
                 map.ReportTrouble(path[index].Position);
                 Plan(position, to, isGoal);
@@ -79,8 +79,8 @@ public sealed class CaveSwimmer
                 if (path == null) { IsStranded = true; return Vector2.Zero; }
             }
         }
-        while (index < path.Count - 1 && Vector2.Distance(position, path[index].Position) < Reached && !IsIce(path[index + 1])) { index++; }
-        if (Ice != null) { return Vector2.Zero; }
+        while (index < path.Count - 1 && Vector2.Distance(position, path[index].Position) < Reached && !IsBlocked(path[index + 1])) { index++; }
+        if (Obstacle != null) { return Vector2.Zero; }
         Vector2 direction = path[index].Position - position;
         return direction.LengthSquared() > 1 ? Vector2.Normalize(direction) : Vector2.Zero;
     }
@@ -90,18 +90,18 @@ public sealed class CaveSwimmer
         goal = to;
         path = map.FindPath(position, to, sub, isGoal);
         index = 0;
-        Ice = null;
+        Obstacle = null;
         lookTimer = offTrackTimer = snagTimer = 0;
         snagPosition = position;
     }
 
-    private static bool IsIce(PathPoint point) => point.Ice is { Destroyed: false };
+    private static bool IsBlocked(PathPoint point) => point.Obstacle is { IsGone: false };
 
     // Take the shortest way: swim straight to the farthest point that's in sight.
     private void LookAhead(Vector2 position)
     {
         int last = Math.Min(index + MaxLookAhead, path.Count - 1), farthest = -1;
-        for (int i = index; i <= last && !IsIce(path[i]); i++)
+        for (int i = index; i <= last && !IsBlocked(path[i]); i++)
         {
             if (SwimRoute.IsClear(position, path[i].Position) && map.IsSafeShortcut(position, path, index, i)) { farthest = i; }
         }
@@ -109,7 +109,7 @@ public sealed class CaveSwimmer
         offTrackTimer = farthest >= 0 ? 0 : offTrackTimer + LookInterval;
 
         PathPoint ahead = path[Math.Min(index + 1, path.Count - 1)];
-        PathPoint blocked = IsIce(path[index]) ? path[index] : ahead;
-        Ice = IsIce(blocked) && Vector2.Distance(position, blocked.Position) < IceReach ? blocked.Ice : null;
+        PathPoint blocked = IsBlocked(path[index]) ? path[index] : ahead;
+        Obstacle = IsBlocked(blocked) && Vector2.Distance(position, blocked.Position) < ObstacleReach ? blocked.Obstacle : null;
     }
 }
