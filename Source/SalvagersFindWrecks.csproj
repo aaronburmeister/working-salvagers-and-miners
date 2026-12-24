@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <Version>1.5.0</Version>
+    <!-- The game refuses plugins without an author and a GameVersion -->
+    <Company>CreLox</Company>
+    <DebugType>none</DebugType>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- Point this at your Barotrauma install folder -->
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Barotrauma</GameDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Barotrauma" HintPath="$(GameDir)/Barotrauma.dll" Private="false" />
+    <Reference Include="BarotraumaCore" HintPath="$(GameDir)/BarotraumaCore.dll" Private="false" />
+    <Reference Include="XNATypes" HintPath="$(GameDir)/XNATypes.dll" Private="false" />
+    <Reference Include="MonoGame" HintPath="$(GameDir)/MonoGame.Framework.Windows.NetStandard.dll" Private="false" />
+    <Reference Include="Farseer" HintPath="$(GameDir)/Farseer.NetStandard.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(GameDir)/0Harmony.dll" Private="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="GameVersion" Value="1.15.41.0" />
+  </ItemGroup>
+</Project>

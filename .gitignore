@@ -1,0 +1,7 @@
+bin/
+obj/
+*.dll
+*.mkv
+*.mp4
+.vs/
+.vscode/
