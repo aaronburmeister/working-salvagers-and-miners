@@ -11,10 +11,10 @@ namespace SalvagersFindWrecks;
 
 public enum CutResult { Cutting, WaitingForCover, Guarding, Done, Failed }
 
-/// <summary>Cuts a door open with a plasma cutter. If somebody else is already doing that, keeps out of their way with a weapon at the ready.</summary>
-public sealed class DoorCutter
+/// <summary>Cuts a door, ice or ore with a plasma cutter. If somebody else is already doing that, keeps out of their way with a weapon at the ready.</summary>
+public sealed class Cutter
 {
-    private const float MaxDistance = 150, MinDistance = 90; // from the door
+    private const float MaxDistance = 150, MinDistance = 90; // from the target
     private const float MaxCuttingTime = 60;
     private const float WaitingDistance = 220;
     private const float MaxTimeToGetReady = 3;
@@ -23,20 +23,21 @@ public sealed class DoorCutter
 
     private static readonly Identifier CutterIdentifier = "plasmacutter".ToIdentifier();
     private static readonly Identifier WeaponTag = "rangedweapon".ToIdentifier();
-    private static readonly Dictionary<Door, DoorCutter> AtWork = new();
+    private static readonly Dictionary<CutTarget, Cutter> AtWork = new();
 
     private readonly Character character;
     private readonly HumanAIController ai;
-    private readonly Func<Door, bool> isCovered;
+    private readonly Func<CutTarget, bool> isCovered;
     private float timer, guardTimer, coverTimer;
     private bool hasStarted;
 
-    public Door Door { get; private set; }
+    public CutTarget Target { get; private set; }
+    public Door Door => (Target as DoorTarget)?.Door;
 
-    /// <summary>Whether they're ready to protect whoever's cutting the door open.</summary>
+    /// <summary>Whether they're ready to protect whoever's cutting.</summary>
     public bool IsOnGuard { get; private set; }
 
-    public DoorCutter(Character character, Func<Door, bool> isCovered)
+    public Cutter(Character character, Func<CutTarget, bool> isCovered)
     {
         this.isCovered = isCovered;
         this.character = character;
@@ -51,20 +52,21 @@ public sealed class DoorCutter
 
     public void Stop()
     {
-        if (Door != null && AtWork.GetValueOrDefault(Door) == this) { AtWork.Remove(Door); }
-        Door = null;
+        if (Target != null && AtWork.GetValueOrDefault(Target) == this) { AtWork.Remove(Target); }
+        Target = null;
         timer = guardTimer = coverTimer = 0;
         IsOnGuard = hasStarted = false;
     }
 
-    private bool IsWorking => Door != null && !character.Removed && !character.IsDead && !character.IsIncapacitated;
+    private bool IsWorking => Target != null && !character.Removed && !character.IsDead && !character.IsIncapacitated;
 
-    public CutResult Update(Door door, float deltaTime)
+    /// <param name="mayCut">False if it's somebody else's turn.</param>
+    public CutResult Update(CutTarget target, float deltaTime, bool mayCut = true)
     {
-        if (door != Door) { Stop(); Door = door; }
-        if (door.CanBeTraversed) { Stop(); return CutResult.Done; }
+        if (target != Target) { Stop(); Target = target; }
+        if (target.IsDone) { Stop(); return CutResult.Done; }
 
-        if (AtWork.TryGetValue(door, out DoorCutter other) && other != this && other.IsWorking)
+        if (!mayCut || (AtWork.TryGetValue(target, out Cutter other) && other != this && other.IsWorking))
         {
             StandGuard(deltaTime);
             return CutResult.Guarding;
@@ -72,15 +74,15 @@ public sealed class DoorCutter
         IsOnGuard = false;
         Item cutter = FindCutter(character);
         if (cutter == null) { Stop(); return CutResult.Failed; }
-        AtWork[door] = this;
+        AtWork[target] = this;
 
         // Don't start before the others are ready.
         coverTimer += deltaTime;
-        hasStarted |= coverTimer > MaxWaitForCover || isCovered(door);
+        hasStarted |= coverTimer > MaxWaitForCover || isCovered(target);
         if (hasStarted) { timer += deltaTime; }
         if (timer > MaxCuttingTime)
         {
-            Routes.Uncuttable.Add(door);
+            target.GiveUp();
             Stop();
             return CutResult.Failed;
         }
@@ -97,14 +99,14 @@ public sealed class DoorCutter
     {
         HoldWeapon();
         guardTimer += deltaTime;
-        IsOnGuard = guardTimer > MaxTimeToGetReady || Vector2.Distance(character.WorldPosition, Door.Item.WorldPosition) >= WaitingDistance;
+        IsOnGuard = guardTimer > MaxTimeToGetReady || Vector2.Distance(character.WorldPosition, Target.Position) >= WaitingDistance;
         ai.SteeringManager.Reset();
-        Vector2 away = character.WorldPosition - Door.Item.WorldPosition;
-        if (away.LengthSquared() < WaitingDistance * WaitingDistance) { Swim(Away(away)); }
-        // Keep the gun on the door, also while backing away from it.
-        character.CursorPosition = Door.Item.WorldPosition - (character.Submarine?.Position ?? Vector2.Zero);
+        Vector2 away = character.WorldPosition - Target.Position;
+        if (away.LengthSquared() < WaitingDistance * WaitingDistance) { Swim(Target.Away(away)); }
+        // Keep the gun on the target, also while backing away from it.
+        character.CursorPosition = Target.Position - (character.Submarine?.Position ?? Vector2.Zero);
         character.SetInput(InputType.Aim, hit: false, held: true);
-        ai.FaceTarget(Door.Item);
+        Face();
     }
 
     private bool Hold(Item item)
@@ -119,35 +121,28 @@ public sealed class DoorCutter
 
     private void Cut(Item cutter, float deltaTime)
     {
-        // Aim at the nearest part of the door, instead of at the middle.
-        Rectangle rect = Door.Item.WorldRect;
         Vector2 from = character.AnimController.AimSourceWorldPos;
-        const float margin = 20;
-        Vector2 target = Door.IsHorizontal
-            ? new Vector2(Clamp(from.X, rect.X + margin, rect.Right - margin), Door.Item.WorldPosition.Y)
-            : new Vector2(Door.Item.WorldPosition.X, Clamp(from.Y, rect.Y - rect.Height + margin, rect.Y - margin));
+        Vector2 target = Target.AimPoint(from);
 
         character.ReleaseSecondaryItem();
         ai.SteeringManager.Reset();
-        Vector2 toDoor = target - from;
-        // Only look at how far they are from the plane of the door, because they might be floating in a corner.
-        float distance = Door.IsHorizontal ? MathF.Abs(toDoor.Y) : MathF.Abs(toDoor.X);
-        if (toDoor.Length() > MaxDistance) { Swim(toDoor); }
-        else if (distance < MinDistance) { Swim(Away(-toDoor)); }
+        Vector2 toTarget = target - from;
+        if (toTarget.Length() > MaxDistance) { Swim(toTarget); }
+        else if (Target.Distance(toTarget) < MinDistance) { Swim(Target.Away(-toTarget)); }
 
         character.CursorPosition = target - (character.Submarine?.Position ?? Vector2.Zero);
         character.SetInput(InputType.Aim, hit: false, held: true);
-        ai.FaceTarget(Door.Item);
+        Face();
         if (character.AnimController.InWater && character.AnimController.GetLimb(LimbType.Torso) is { } torso)
         {
-            // Turn towards the door, like bots do when they're welding.
+            // Turn towards it, like bots do when they're welding.
             Vector2 toCursor = (ConvertUnits.ToSimUnits(character.CursorPosition) - torso.SimPosition) * character.AnimController.Dir;
             character.AnimController.Collider.SmoothRotate(MathUtils.VectorToAngle(toCursor), 5);
         }
 
-        if (toDoor.Length() > MaxDistance * 1.3f || cutter.body == null) { return; }
+        if (toTarget.Length() > MaxDistance * 1.3f || cutter.body == null) { return; }
         Vector2 aim = VectorExtensions.Forward(cutter.body.TransformedRotation);
-        if (MathF.Abs(MathUtils.GetShortestAngle(MathUtils.VectorToAngle(aim), MathUtils.VectorToAngle(toDoor))) > MaxAimError) { return; }
+        if (MathF.Abs(MathUtils.GetShortestAngle(MathUtils.VectorToAngle(aim), MathUtils.VectorToAngle(toTarget))) > MaxAimError) { return; }
         if (!hasStarted) { return; }
         if (IsFriendInTheWay(cutter.WorldPosition, target)) { return; }
         character.SetInput(InputType.Shoot, hit: false, held: true);
@@ -168,10 +163,7 @@ public sealed class DoorCutter
         }));
     }
 
-    // Straight away from the door.
-    private Vector2 Away(Vector2 roughly) => Door.IsHorizontal ? new Vector2(0, roughly.Y >= 0 ? 1 : -1) : new Vector2(roughly.X >= 0 ? 1 : -1, 0);
+    private void Face() => character.AnimController.TargetDir = Target.Position.X > character.WorldPosition.X ? Direction.Right : Direction.Left;
 
     private void Swim(Vector2 direction) => ai.SteeringManager.SteeringManual(1, Vector2.Normalize(direction));
-
-    private static float Clamp(float value, float min, float max) => min > max ? (min + max) / 2 : MathHelper.Clamp(value, min, max);
 }

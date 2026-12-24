@@ -25,7 +25,8 @@ public static class Voyage
 
     private sealed class Destination
     {
-        public Submarine Wreck; // null if they're traveling on instead of heading to a wreck
+        public Submarine Wreck; // null if they're not going to one
+        public Action Stock; // for those who have been there already, and are traveling on
         public Vector2 Spot;
         public bool Parked;
         public DiveTeam Divers;
@@ -42,9 +43,13 @@ public static class Voyage
     private static readonly ConditionalWeakTable<Submarine, Destination> Destinations = new();
 
     public static void SetParkingSpot(Submarine sub, Submarine wreck, Vector2 spot, Vector2 journeyEnd) =>
-        Destinations.AddOrUpdate(sub, new Destination { Wreck = wreck, Spot = spot, Divers = new DiveTeam(sub, wreck), JourneyEnd = journeyEnd });
+        Destinations.AddOrUpdate(sub, new Destination { Wreck = wreck, Spot = spot, Divers = new SalvageTeam(sub, wreck), JourneyEnd = journeyEnd });
 
-    public static void SetTravelingOn(Submarine sub) => Destinations.AddOrUpdate(sub, new Destination());
+    public static void SetParkingSpot(Submarine sub, Mine mine, Vector2 journeyEnd) =>
+        Destinations.AddOrUpdate(sub, new Destination { Spot = mine.Spot, Divers = new MiningTeam(sub, mine), JourneyEnd = journeyEnd });
+
+    /// <param name="stock">Puts what they found on board.</param>
+    public static void SetTravelingOn(Submarine sub, Action stock) => Destinations.AddOrUpdate(sub, new Destination { Stock = stock });
 
     public static bool HasDestination(Submarine sub) => sub != null && Destinations.TryGetValue(sub, out _);
 
@@ -124,12 +129,12 @@ public static class Voyage
     {
         spot = target;
         // If the target is something else, they're in a fight. Let them.
-        if (sub == null || !Destinations.TryGetValue(sub, out Destination destination) || !TryGoToWreck(sub, destination)) { return false; }
+        if (sub == null || !Destinations.TryGetValue(sub, out Destination destination) || !HasPlaceToGo(destination)) { return false; }
         if (destination.Leaving) { return IsPassingWreck(sub, target, destination, out spot); }
         if (Vector2.DistanceSquared(target, destination.Spot) > 1) { return false; }
 
         spot = destination.Spot;
-        destination.Divers.PlaceLoot();
+        destination.Divers.Prepare();
         float distance = Vector2.Distance(sub.WorldPosition, spot);
         if (destination.Parked)
         {
@@ -138,21 +143,21 @@ public static class Voyage
         else if (distance < ParkDistance && IsWayClear(sub, destination))
         {
             destination.Parked = true;
-            Plugin.Log("Salvagers have reached the wreck.");
+            Plugin.Log($"{destination.Divers.Name} have reached {destination.Divers.Place}.");
         }
         if (destination.Parked) { destination.Divers.Update(distance); }
         if (destination.Divers.IsDone) { Leave(sub, destination); }
         return destination.Parked;
     }
 
-    private static bool TryGoToWreck(Submarine sub, Destination destination)
+    private static bool HasPlaceToGo(Destination destination)
     {
-        if (destination.Wreck != null) { return true; }
+        if (destination.Divers != null) { return true; }
         // They've already been there, so they have something to show for it.
         if (!destination.HasStocked)
         {
             destination.HasStocked = true;
-            try { Loot.Stock(sub); }
+            try { destination.Stock(); }
             catch (Exception e) { Plugin.LogError("Couldn't put the salvage on board", e); }
         }
         return false;
@@ -168,9 +173,12 @@ public static class Voyage
         destination.Leaving = true;
         destination.Commander.PatrolPositions.Clear();
         destination.Commander.PatrolPositions.Add(destination.JourneyEnd);
-        foreach (Vector2 place in Parking.FindWayAround(sub, destination.Wreck, destination.JourneyEnd)) { destination.Detour.Enqueue(place); }
+        if (destination.Wreck != null)
+        {
+            foreach (Vector2 place in Parking.FindWayAround(sub, destination.Wreck, destination.JourneyEnd)) { destination.Detour.Enqueue(place); }
+        }
         destination.DetourEndTime = Timing.TotalTimeUnpaused + MaxDetourTime;
-        Plugin.Log(destination.Detour.Count > 0 ? "Salvagers are done, and going around the wreck to travel on." : "Salvagers are done, and traveling on.");
+        Plugin.Log($"{destination.Divers.Name} are done, and " + (destination.Detour.Count > 0 ? "going around the wreck to travel on." : "traveling on."));
     }
 
     // The autopilot doesn't know that there's a wreck in the way, so steer them around that first.
@@ -201,6 +209,7 @@ public static class Voyage
         }
 
         Submarine wreck = destination.Wreck;
+        if (wreck == null) { return true; }
         Vector2 wreckCenter = wreck.WorldPosition + Parking.CenterOf(wreck.Borders);
         for (int i = 0; i <= 10; i++)
         {

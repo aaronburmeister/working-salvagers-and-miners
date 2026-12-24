@@ -36,6 +36,7 @@ public sealed class SwimRoute
         foreach (WayPoint w in nearby.Where(w => w != goal && IsClear(w.WorldPosition, goal.WorldPosition))) { Set(w, goal, Vector2.Distance(w.WorldPosition, goal.WorldPosition)); }
         Spread(nearby);
 
+        if (otherSub == null) { return; }
         var others = Around(otherSub);
         var acrossTheGap = others.Select(w => (w, next: FindBest(w.WorldPosition, ChecksPerWaypoint))).Where(x => x.next != null).ToList();
         foreach (var (w, next) in acrossTheGap) { Set(w, next, Vector2.Distance(w.WorldPosition, next.WorldPosition) + distances[next]); }
@@ -104,7 +105,7 @@ public sealed class SwimRoute
         .FirstOrDefault(w => IsClear(from, w.WorldPosition));
 
     // Whether someone in a diving suit can swim there in a straight line, without bumping into rocks or hulls.
-    private static bool IsClear(Vector2 from, Vector2 to)
+    public static bool IsClear(Vector2 from, Vector2 to)
     {
         if (Vector2.DistanceSquared(from, to) < 1) { return true; }
         Vector2 direction = Vector2.Normalize(to - from);

@@ -33,17 +33,27 @@ public sealed class Loot
     /// <summary>For salvagers who have already been to the wreck: puts what they found in the cabinets on their sub.</summary>
     public static void Stock(Submarine sub)
     {
-        var cabinets = FindCabinets(sub);
-        int amount = Rand.Range(MinAmount, MaxAmount + 1), stored = 0;
-        for (int i = 0; i < amount; i++)
+        var prefabs = new List<ItemPrefab>();
+        for (int i = Rand.Range(MinAmount, MaxAmount + 1); i > 0; i--)
         {
-            if (!ItemPrefab.Prefabs.TryGet(Pick().ToIdentifier(), out ItemPrefab prefab)) { continue; }
+            if (ItemPrefab.Prefabs.TryGet(Pick().ToIdentifier(), out ItemPrefab prefab)) { prefabs.Add(prefab); }
+        }
+        Plugin.Log($"The salvagers have {StoreIn(sub, prefabs)} items from the wreck on board.");
+    }
+
+    /// <summary>Spawns items in random cabinets. Returns how many of them there was room for.</summary>
+    public static int StoreIn(Submarine sub, IEnumerable<ItemPrefab> prefabs)
+    {
+        var cabinets = FindCabinets(sub);
+        int stored = 0;
+        foreach (ItemPrefab prefab in prefabs)
+        {
             Item cabinet = cabinets.Where(c => HasRoomFor(c.GetComponent<ItemContainer>(), prefab)).GetRandomUnsynced();
             if (cabinet == null) { continue; }
             Entity.Spawner.AddItemToSpawnQueue(prefab, cabinet.GetComponent<ItemContainer>().Inventory, spawnIfInventoryFull: false);
             stored++;
         }
-        Plugin.Log($"The salvagers have {stored} items from the wreck on board.");
+        return stored;
     }
 
     private static List<Item> FindCabinets(Submarine sub) => Item.ItemList.Where(i => i.Submarine == sub && !i.Removed && !i.IsHidden && IsCabinet(i)).ToList();

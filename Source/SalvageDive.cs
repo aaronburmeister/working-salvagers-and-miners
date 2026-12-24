@@ -11,87 +11,58 @@ namespace SalvagersFindWrecks;
 
 /// <summary>
 /// One round trip: leave the sub, swim to the wreck, look around in there with the others, and swim home.
-/// Based on the game's "explore outside" objective (what outpost dwellers do when they go fishing), because several
-/// parts of the bot AI check for that type to decide that it's fine for a bot to be out in the water.
 /// </summary>
-public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
+public sealed class SalvageDive : Dive, IDiver
 {
     private enum Stage { Leaving, SwimmingToWreck, Searching, Returning, Unloading }
 
-    private const float MaxTimeOutside = 660;
     private const float MaxWaitAtEntrance = 40;
     private const float TimeAroundTheHull = 60; // if there's no way in
     private const int MaxTriesToFollow = 3;
-    private const float MinOxygen = 25; // percent left in the tank
-    private const float RetryReturnDelay = 3;
-    private const float MaxTimePerExit = 60; // not counting the time it takes to get a diving suit
     private const float MaxTimePerTarget = 90;
     private const float StuckCheckInterval = 12;
     private const float StuckDistance = 150;
     private const float DetourTime = 15;
     private const float DetourSpacing = 500;
-    private const float ArrivedDistance = 90;
-    private const float RouteInterval = 0.5f;
-    private const float MinTimeOutsideHull = 0.3f;
-    private const float MaxPushOffTime = 8;
-    private const float MaxPushOffDistance = 400; // from the waypoint outside
-    private const float LookInterval = 1;
-    private const float MaxHelpDistance = 1200;
 
-    private readonly Submarine home, wreck;
+    private readonly Submarine wreck;
     private readonly SearchParty party;
     private readonly Loot loot;
     private readonly bool canEnterWreck;
     private Hull room; // the one they're going to or searching
-    private List<Exit> exits; // of the sub or wreck they're leaving, the ones that are left to try
-    private Exit homeExit;
     private WayPoint usedEntrance;
-    private readonly DoorCutter cutter;
+    private readonly Cutter cutter;
 
     private Stage stage = Stage.Leaving;
-    private AIObjectiveGoTo goTo;
-    private AIObjective goHome;
-    private double? leftHomeTime;
-    private float searchTimer, returnTimer, exitTimer, outsideHullTimer, pushOffTimer, swimTimer, stuckTimer, lookTimer;
-    private bool isPushingOff, wasInWreck, atEntrance;
+    private float searchTimer, returnTimer, swimTimer, stuckTimer;
+    private bool wasInWreck, atEntrance;
     private Vector2 lastPosition;
 
     // Swimming in open water
-    private SwimRoute route;
-    private WayPoint nextWaypoint, detour;
+    private WayPoint detour;
     private List<WayPoint> detours;
-    private float routeTimer, detourTimer;
-    private bool isSwimming;
-
-    /// <summary>True once the diver is back home or has given up. Unlike IsCompleted, it survives <see cref="Reset"/>.</summary>
-    public bool Finished { get; private set; }
-
-    public override Identifier Identifier { get; set; } = "salvage dive".ToIdentifier();
-    public override bool KeepDivingGearOn => !Finished;
-    // Otherwise they refuse to go anywhere near a flooded room.
-    public override bool IgnoreUnsafeHulls => true;
+    private float detourTimer;
 
     public SalvageDive(Character character, AIObjectiveManager objectiveManager, Submarine home, Submarine wreck, SearchParty party, Loot loot)
-        : base(character, objectiveManager, priorityModifier: 1)
+        : base(character, objectiveManager, home)
     {
-        this.home = home;
         this.wreck = wreck;
         this.party = party;
         this.loot = loot;
         canEnterWreck = party.Entrance != null;
-        cutter = new DoorCutter(character, isCovered: door => party.IsCovered(this, door));
+        cutter = new Cutter(character, isCovered: target => party.IsCovered(this, ((DoorTarget)target).Door));
         party.Join(this);
     }
 
-    string IDiver.Name => character.Name;
-    public bool IsTakingPart => !Finished && stage is not (Stage.Returning or Stage.Unloading) && !character.Removed && !character.IsDead && !character.IsIncapacitated;
-    public bool IsLost => leftHomeTime != null && !Finished && (character.Removed || character.IsDead);
+    public override bool IsTakingPart => !Finished && stage is not (Stage.Returning or Stage.Unloading) && !character.Removed && !character.IsDead && !character.IsIncapacitated;
     public bool IsAtEntrance => atEntrance;
     public bool IsInWreck => character.Submarine == wreck;
     public Hull CurrentRoom => character.CurrentHull;
     public bool IsCollecting => collecting != null;
-    /// <summary>Whether the sub can leave without leaving them behind.</summary>
-    public bool IsHome => Finished || stage == Stage.Unloading;
+    public override bool IsHome => Finished || stage == Stage.Unloading;
+    protected override Submarine SubToLeave => stage switch { Stage.Leaving => home, Stage.Returning => wreck, _ => null };
+    protected override IEnumerable<Dive> OtherDives => party.OthersThan(this).OfType<Dive>();
+    protected override bool IsInside => character.Submarine == wreck;
     public Door GuardedDoor => cutter.IsOnGuard ? cutter.Door : null;
 
     public override void Update(float deltaTime)
@@ -131,7 +102,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
         if (goTo != null && atEntrance && character.Submarine == null) { UsePathfindingOutside(); }
     }
 
-    private void ResetProgress()
+    protected override void ResetProgress()
     {
         swimTimer = stuckTimer = 0;
         lastPosition = character.WorldPosition;
@@ -173,29 +144,6 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
         Log("is stuck on the way home. Trying to get back to open water first.");
     }
 
-    // NPCs who aren't in the player's crew only look around for enemies when they're out in the water, not inside a wreck.
-    private void LookForEnemies(float deltaTime)
-    {
-        lookTimer -= deltaTime;
-        if (lookTimer > 0) { return; }
-        lookTimer = LookInterval * Rand.Range(0.75f, 1.25f);
-        if (character.Submarine == wreck) { SpotEnemies.Invoke(HumanAIController, null); }
-        HelpOthersFight();
-    }
-
-    private void HelpOthersFight()
-    {
-        if (objectiveManager.CurrentObjective is AIObjectiveCombat) { return; }
-        foreach (SalvageDive other in party.OthersThan(this).OfType<SalvageDive>())
-        {
-            if (other.objectiveManager.CurrentObjective is not AIObjectiveCombat { Enemy: { Removed: false, IsDead: false } enemy }) { continue; }
-            if (enemy.Submarine != character.Submarine || HumanAIController.IsFriendly(enemy)) { continue; }
-            if (Vector2.Distance(enemy.WorldPosition, character.WorldPosition) > MaxHelpDistance) { continue; }
-            HumanAIController.AddCombatObjective(AIObjectiveCombat.CombatMode.Offensive, enemy);
-            return;
-        }
-    }
-
     // Out in the water, bots swim straight at their target unless they think something's in the way. To get in through a door, they have to follow a path.
     private void UsePathfindingOutside()
     {
@@ -205,135 +153,26 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
 
     private static readonly AccessTools.FieldRef<HumanAIController, bool> IsBlocked = AccessTools.FieldRefAccess<HumanAIController, bool>("isBlocked");
     private static readonly AccessTools.FieldRef<HumanAIController, float> ObstacleCheckTimer = AccessTools.FieldRefAccess<HumanAIController, float>("obstacleRaycastTimer");
-    private static readonly MethodInfo SpotEnemies = AccessTools.DeclaredMethod(typeof(HumanAIController), "SpotEnemies");
 
-    // Only called while there's no subobjective to work on, so any that are left over here are stale.
-    protected override void Act(float deltaTime)
+    protected override void Continue(float deltaTime)
     {
-        goTo = null;
-        goHome = null;
         isSwimming = false;
-        try
+        switch (stage)
         {
-            switch (stage)
-            {
-                case Stage.Leaving: LeaveHome(deltaTime); break;
-                case Stage.SwimmingToWreck: SwimToWreck(deltaTime); break;
-                case Stage.Searching: Search(deltaTime); break;
-                case Stage.Returning: Return(deltaTime); break;
-                case Stage.Unloading: Unload(); break;
-            }
-        }
-        catch (Exception e)
-        {
-            // Better to have a confused diver than a crashed game.
-            Plugin.LogError($"{character.Name} had to give up on the dive", e);
-            Finished = true;
+            case Stage.Leaving: LeaveHome(deltaTime); break;
+            case Stage.SwimmingToWreck: SwimToWreck(deltaTime); break;
+            case Stage.Searching: Search(deltaTime); break;
+            case Stage.Returning: Return(deltaTime); break;
+            case Stage.Unloading: Unload(); break;
         }
     }
 
     private void LeaveHome(float deltaTime)
     {
-        if (character.Submarine != home)
-        {
-            Log("is out of the sub.");
-            failedToLeave = 0;
-            homeExit = exits?.FirstOrDefault() ?? homeExit;
-            stage = Stage.SwimmingToWreck;
-            StopLeaving();
-            return;
-        }
-        Leave(home, null, deltaTime, onFailed: () =>
-        {
-            Log("can't find a way out of the sub.");
-            Finished = true;
-        });
+        if (TryLeaveHome(deltaTime)) { stage = Stage.SwimmingToWreck; }
     }
 
-    // Bots can't plan a path from one sub into another, so first go to a waypoint right outside the door.
-    private void Leave(Submarine sub, WayPoint preferredExit, float deltaTime, Action onFailed)
-    {
-        if (isPushingOff)
-        {
-            Vector2 target = exits[0].Outside.WorldPosition + exits[0].Direction * MaxPushOffDistance;
-            // In the doorway, go straight through. After that, aim for open water.
-            Steer(outsideHullTimer < 1.5f ? exits[0].Direction : target - character.WorldPosition);
-            return;
-        }
-        if (exits == null)
-        {
-            if (character.CurrentHull == null) { SteeringManager.Reset(); return; } // in a doorway, so it's not clear where they are
-            exits = Routes.FindExits(sub, character, preferredExit);
-        }
-        if (exits.Count == 0)
-        {
-            exits = null;
-            if (++failedToLeave % MaxTriesToLeave == 0) { onFailed(); }
-            return;
-        }
-        // This also makes them fetch a diving suit, because the path leads outside.
-        TryAddSubObjective(ref goTo, () => new AIObjectiveGoTo(exits[0].Outside, character, objectiveManager)
-        {
-            AllowGoingOutside = true,
-            DialogueIdentifier = AIObjectiveGoTo.DialogCannotReachOutside,
-            // The game only looks at the distance, so being on the wrong side of the hull could count as having arrived.
-            requiredCondition = () => character.Submarine != sub
-        },
-        onCompleted: () => RemoveSubObjective(ref goTo),
-        onAbandon: () => TryNextExit("couldn't get there"));
-    }
-
-    // To the game, someone's still in the sub until they're well away from every door and hatch, which is further out than the waypoints are.
-    // So as soon as they're through the door, stop following the path and swim straight on.
-    private void CheckPushOff(float deltaTime)
-    {
-        bool isLeaving = stage == Stage.Leaving ? character.Submarine == home : stage == Stage.Returning && character.Submarine == wreck;
-        if (!isLeaving)
-        {
-            // They got away faster than expected. Without this, they'd keep trying to touch the waypoint.
-            if (goTo != null && stage is Stage.Leaving or Stage.Returning) { RemoveSubObjective(ref goTo); }
-            return;
-        }
-        if (exits == null || exits.Count == 0) { return; }
-        if (HumanAIController.HasDivingSuit(character, 1)) { exitTimer += deltaTime; }
-
-        bool isOutside = Hull.FindHull(character.WorldPosition) == null &&
-            Vector2.Distance(character.WorldPosition, exits[0].Outside.WorldPosition) < MaxPushOffDistance;
-        outsideHullTimer = isOutside ? outsideHullTimer + deltaTime : 0;
-        if (!isOutside) { isPushingOff = false; }
-        if (isPushingOff)
-        {
-            pushOffTimer += deltaTime;
-            if (pushOffTimer > MaxPushOffTime) { TryNextExit("couldn't get clear of the hull"); }
-        }
-        else if (outsideHullTimer > MinTimeOutsideHull)
-        {
-            RemoveSubObjective(ref goTo);
-            isPushingOff = true;
-            pushOffTimer = 0;
-        }
-        else if (exitTimer > MaxTimePerExit) { TryNextExit("it took too long"); }
-    }
-
-    private void TryNextExit(string reason)
-    {
-        Log($"couldn't use an exit ({reason}). They're {(character.CurrentHull is { } hull ? $"in: {hull.DisplayName?.Value}" : "in a doorway")}.");
-        exits.RemoveAt(0);
-        var left = exits;
-        StopLeaving();
-        exits = left;
-    }
-
-    private void StopLeaving()
-    {
-        RemoveSubObjective(ref goTo);
-        exits = null;
-        isPushingOff = false;
-        exitTimer = outsideHullTimer = pushOffTimer = 0;
-        ResetProgress();
-    }
-
-    // Returns true when they've arrived. The game's own bots swim straight at their target and give up if there's a sub in between.
+    // Returns true when they've arrived.
     private bool SwimTo(WayPoint goal, float deltaTime)
     {
         if (detour != null)
@@ -342,66 +181,8 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
             if (detourTimer <= 0 || Vector2.Distance(character.WorldPosition, detour.WorldPosition) < ArrivedDistance) { detour = null; }
             else { goal = detour; }
         }
-        if (Vector2.Distance(character.WorldPosition, goal.WorldPosition) < ArrivedDistance) { return true; }
-
-        isSwimming = true;
-        if (route?.Goal != goal)
-        {
-            route = new SwimRoute(goal, goal.Submarine == wreck ? home : wreck);
-            routeTimer = 0;
-            ResetSnagCheck();
-        }
-        snagTimer += deltaTime;
-        if (snagTimer > SnagCheckInterval)
-        {
-            if (Vector2.Distance(snagPosition, character.WorldPosition) < SnagDistance)
-            {
-                route.TryAnotherWay();
-                routeTimer = 0;
-                backOffTimer = BackOffTime;
-                backOffDirection = Rand.Vector(1);
-            }
-            ResetSnagCheck();
-        }
-        if (backOffTimer > 0)
-        {
-            backOffTimer -= deltaTime;
-            Steer(backOffDirection * 100);
-            return false;
-        }
-        routeTimer -= deltaTime;
-        if (routeTimer <= 0 || nextWaypoint == null)
-        {
-            routeTimer = RouteInterval;
-            nextWaypoint = route.GetNext(character.WorldPosition, out isNextInSight);
-        }
-        Steer(nextWaypoint.WorldPosition - character.WorldPosition);
-        if (!isNextInSight) { SteeringManager.SteeringAvoid(deltaTime, lookAheadDistance: 5, weight: 1); }
-        return false;
+        return SwimToWaypoint(goal, goal.Submarine == wreck ? home : wreck, deltaTime);
     }
-
-    private void ResetSnagCheck()
-    {
-        snagTimer = 0;
-        snagPosition = character.WorldPosition;
-    }
-
-    private const float SnagCheckInterval = 3;
-    private const float SnagDistance = 60;
-    private const float BackOffTime = 1;
-    private float snagTimer, backOffTimer;
-    private Vector2 backOffDirection;
-    private Vector2 snagPosition;
-    private bool isNextInSight;
-
-    private void Steer(Vector2 direction)
-    {
-        character.ReleaseSecondaryItem(); // let go of the ladder
-        SteeringManager.Reset();
-        if (direction.LengthSquared() > 1) { SteeringManager.SteeringManual(1, Vector2.Normalize(direction) * SwimForce); }
-    }
-
-    private const float SwimForce = 10; // more than anyone's top speed, which is what it's limited to
 
     private void SwimToWreck(float deltaTime)
     {
@@ -493,7 +274,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
             }
             shutDoor = way.ShutDoor;
         }
-        CutResult result = cutter.Update(shutDoor, deltaTime);
+        CutResult result = cutter.Update(new DoorTarget(shutDoor), deltaTime);
         if (result == CutResult.Cutting && !isCutting) { Log("is cutting a door open."); }
         if (result == CutResult.Guarding && !isGuarding) { Log("is standing guard."); }
         isGuarding = result == CutResult.Guarding;
@@ -589,11 +370,9 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
 
     private const float MaxTimePerItem = 12;
     private const float ReachDistance = 110;
-    private const float MaxUnloadingTime = 60;
-    private readonly HashSet<Item> collected = new(), ignored = new();
+    private readonly HashSet<Item> ignored = new();
     private Item collecting;
-    private float collectTimer, unloadTimer;
-    private List<Item> cabinets;
+    private float collectTimer;
 
     // Returns false if there's nothing (else) to pick up in this room.
     private bool Collect(float deltaTime)
@@ -632,47 +411,10 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
         return true;
     }
 
-    private static readonly List<InvSlotType> AnySlot = new() { InvSlotType.Any };
-
     private void StopCollecting()
     {
         if (collecting != null) { loot.Unclaim(collecting); }
         collecting = null;
-    }
-
-    private IEnumerable<Item> Haul => collected.Where(i => !i.Removed && i.GetRootInventoryOwner() == character);
-
-    // Put what they found in the nearest cabinets on their sub.
-    private void Unload()
-    {
-        if (!Haul.Any()) { Finished = true; return; }
-        cabinets ??= Item.ItemList.Where(i => i.Submarine == home && !i.Removed && !i.IsHidden && Loot.IsCabinet(i))
-            .OrderBy(i => Vector2.DistanceSquared(i.WorldPosition, character.WorldPosition)).ToList();
-        cabinets.RemoveAll(c => !Haul.Any(c.GetComponent<ItemContainer>().Inventory.CanBePut));
-        if (cabinets.Count == 0)
-        {
-            Log("kept what they found, because the cabinets are full.");
-            Finished = true;
-            return;
-        }
-        Item cabinet = cabinets[0];
-        TryAddSubObjective(ref goTo, () => new AIObjectiveGoTo(cabinet, character, objectiveManager),
-            onCompleted: () =>
-            {
-                RemoveSubObjective(ref goTo);
-                cabinets.Remove(cabinet);
-                int stored = Haul.ToList().Count(i => cabinet.GetComponent<ItemContainer>().Inventory.TryPutItem(i, character));
-                if (stored > 0) { Log($"stored {stored} items on the sub."); }
-            },
-            onAbandon: () => { RemoveSubObjective(ref goTo); cabinets.Remove(cabinet); });
-    }
-
-    private void CheckUnloading(float deltaTime)
-    {
-        unloadTimer += deltaTime;
-        if (unloadTimer < MaxUnloadingTime) { return; }
-        RemoveSubObjective(ref goTo);
-        Finished = true;
     }
 
     // Slowly move about in the room, so that it looks like they're actually searching it.
@@ -748,27 +490,5 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
             onAbandon: () => { RemoveSubObjective(ref goHome); returnTimer = RetryReturnDelay; atHomeExit = false; });
     }
 
-    private const int MaxTriesToLeave = 2;
-    private int failedToLeave;
     private bool atHomeExit, wasTrapped;
-
-    // AIObjectiveReturn is internal, so it can't be created directly.
-    private static readonly ConstructorInfo ReturnObjectiveConstructor =
-        AccessTools.GetDeclaredConstructors(AccessTools.TypeByName("Barotrauma.AIObjectiveReturn"), searchForStatic: false).Single();
-
-    private AIObjective CreateReturnObjective() =>
-        (AIObjective)ReturnObjectiveConstructor.Invoke(new object[] { character, null, objectiveManager, 1f, home, null });
-
-    protected override bool CheckObjectiveState() => Finished;
-
-    // The game resets an objective whenever the bot gets back to it after doing something else, such as fighting.
-    // Forget the current route, but not how far along they are.
-    public override void Reset()
-    {
-        base.Reset();
-        goTo = null;
-        goHome = null;
-    }
-
-    private void Log(string message) => Plugin.Log($"{character.Name} {message}");
 }

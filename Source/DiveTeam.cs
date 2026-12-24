@@ -8,19 +8,18 @@ using Microsoft.Xna.Framework;
 namespace SalvagersFindWrecks;
 
 /// <summary>Sends the divers out when the sub has parked, and lets them get on with other things when they're back.</summary>
-public sealed class DiveTeam
+public abstract class DiveTeam
 {
     // Set in NPCs.xml in the "Working Salvagers and Miners" mod.
     private const string DiverIdentifierPrefix = "salvagediver";
     private const float DelayAfterParking = 8;
     private const float MaxParkingError = 600;
 
-    private readonly Submarine sub, wreck;
-    private readonly Dictionary<Character, SalvageDive> dives = new();
+    protected readonly Submarine sub;
+    private readonly Dictionary<Character, Dive> dives = new();
     private double? departureTime;
-    private bool sent, hasPlacedLoot;
-    private readonly Loot loot;
-    private readonly List<(Character diver, SalvageDive dive)> all = new();
+    private bool sent, hasPrepared;
+    private readonly List<(Character diver, Dive dive)> all = new();
     private double sentTime, doneTime;
 
     private const float DelayBeforeLeaving = 10;
@@ -29,20 +28,26 @@ public sealed class DiveTeam
     /// <summary>True once everyone who's still alive is back on board, so there's nothing left to do here.</summary>
     public bool IsDone { get; private set; }
 
-    public DiveTeam(Submarine sub, Submarine wreck)
-    {
-        this.sub = sub;
-        this.wreck = wreck;
-        loot = new Loot(wreck);
-    }
+    protected DiveTeam(Submarine sub) => this.sub = sub;
+
+    /// <summary>What to call them, such as "Salvagers".</summary>
+    public abstract string Name { get; }
+    /// <summary>Where they're going, such as "the wreck".</summary>
+    public abstract string Place { get; }
+    protected abstract string LossMessage { get; }
+
+    protected abstract IEnumerable<Dive> CreateDives(List<Character> divers);
+
+    /// <summary>Called once at the start of the round, if there are any divers.</summary>
+    protected virtual void PlaceLoot() { }
 
     /// <summary>Called regularly from the start of the round, so that the player has a chance to get there first.</summary>
-    public void PlaceLoot()
+    public void Prepare()
     {
-        if (hasPlacedLoot) { return; }
-        hasPlacedLoot = true;
+        if (hasPrepared) { return; }
+        hasPrepared = true;
         if (!FindDivers().Any()) { return; }
-        try { loot.Place(); }
+        try { PlaceLoot(); }
         catch (System.Exception e) { Plugin.LogError("Couldn't place the extra salvage", e); }
     }
 
@@ -70,7 +75,7 @@ public sealed class DiveTeam
             .OrderByDescending(c => c.HasJob("captain")).FirstOrDefault();
         if (speaker == null) { return; }
         GameMain.GameSession?.CrewManager?.AddSinglePlayerChatMessage(speaker.Name,
-            "To anyone listening: we've lost our divers in that wreck. Whatever's in there, it can keep it. We're leaving.", ChatMessageType.Radio, speaker);
+            LossMessage, ChatMessageType.Radio, speaker);
         Plugin.Log("All divers are lost.");
     }
 
@@ -104,26 +109,70 @@ public sealed class DiveTeam
         var divers = FindDivers().Where(c => !c.IsIncapacitated).ToList();
         if (divers.Count == 0) { Plugin.Log("There are no divers on board."); return; }
 
+        foreach (Dive dive in CreateDives(divers))
+        {
+            Character diver = dive.Diver;
+            dives.Add(diver, dive);
+            all.Add((diver, dive));
+            ManagerOf(diver).SetForcedOrder(dive);
+            // Otherwise they swim straight away from any enemy, even into a dead end, and never hold their ground.
+            diver.ForceOffensiveCombatBehavior = true;
+        }
+    }
+
+    protected static AIObjectiveManager ManagerOf(Character diver) => ((HumanAIController)diver.AIController).ObjectiveManager;
+
+    public static Dive GetDive(Character character) =>
+        (character?.AIController as HumanAIController)?.ObjectiveManager?.ForcedOrder is Dive { Finished: false } dive ? dive : null;
+}
+
+/// <summary>Divers who search a wreck.</summary>
+public sealed class SalvageTeam : DiveTeam
+{
+    private readonly Submarine wreck;
+    private readonly Loot loot;
+
+    public override string Name => "Salvagers";
+    public override string Place => "the wreck";
+    protected override string LossMessage => "To anyone listening: we've lost our divers in that wreck. Whatever's in there, it can keep it. We're leaving.";
+
+    public SalvageTeam(Submarine sub, Submarine wreck) : base(sub)
+    {
+        this.wreck = wreck;
+        loot = new Loot(wreck);
+    }
+
+    protected override void PlaceLoot() => loot.Place();
+
+    protected override IEnumerable<Dive> CreateDives(List<Character> divers)
+    {
         // The one with the cutter decides where they can get in.
-        Character cutter = divers.FirstOrDefault(DoorCutter.HasCutter);
+        Character cutter = divers.FirstOrDefault(Cutter.HasCutter);
         List<Entrance> entrances = Routes.FindEntrances(wreck, sub, cutter ?? divers[0], canCut: cutter != null);
         Plugin.Log($"{divers.Count} divers are going out. The wreck has {entrances.Count} ways in" +
             (entrances.Count > 0 ? $", and {entrances[0].Rooms.Count} rooms can be reached from the best one." : "."));
         var party = new SearchParty(entrances, () => Timing.TotalTimeUnpaused);
-        for (int i = 0; i < divers.Count; i++)
-        {
-            var manager = ((HumanAIController)divers[i].AIController).ObjectiveManager;
-            var dive = new SalvageDive(divers[i], manager, sub, wreck, party, loot);
-            dives.Add(divers[i], dive);
-            all.Add((divers[i], dive));
-            manager.SetForcedOrder(dive);
-            // Otherwise they swim straight away from any enemy, even into a dead end, and never hold their ground.
-            divers[i].ForceOffensiveCombatBehavior = true;
-        }
+        return divers.Select(d => new SalvageDive(d, ManagerOf(d), sub, wreck, party, loot)).ToList();
     }
+}
 
-    public static SalvageDive GetDive(Character character) =>
-        (character?.AIController as HumanAIController)?.ObjectiveManager?.ForcedOrder is SalvageDive { Finished: false } dive ? dive : null;
+/// <summary>Divers who get ore from a cave.</summary>
+public sealed class MiningTeam : DiveTeam
+{
+    private readonly Mine mine;
+
+    public override string Name => "Miners";
+    public override string Place => "the cave";
+    protected override string LossMessage => "To anyone listening: we've lost our divers in that cave. The ore isn't worth it. We're leaving.";
+
+    public MiningTeam(Submarine sub, Mine mine) : base(sub) => this.mine = mine;
+
+    protected override IEnumerable<Dive> CreateDives(List<Character> divers)
+    {
+        Plugin.Log($"{divers.Count} divers are going out to the cave.");
+        var party = new MiningParty(mine, () => Timing.TotalTimeUnpaused);
+        return divers.Select(d => new MiningDive(d, ManagerOf(d), sub, mine, party)).ToList();
+    }
 }
 
 // Divers have a job to do. Don't let the captain send them to fix something in the middle of it.

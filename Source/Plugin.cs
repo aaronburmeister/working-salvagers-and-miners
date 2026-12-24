@@ -12,7 +12,7 @@ public sealed class Plugin : IBarotraumaPlugin
     private static readonly IDebugConsole DebugConsole = PluginServiceProvider.GetService<IDebugConsole>();
     private static readonly IHarmonyProvider HarmonyProvider = PluginServiceProvider.GetService<IHarmonyProvider>();
 
-    private const string AlwaysDiveCommand = "salvagersalwaysdive";
+    private const string AlwaysDiveCommand = "salvagersalwaysdive", MineCommand = "salvagersmine";
 
     public void Init()
     {
@@ -24,6 +24,13 @@ public sealed class Plugin : IBarotraumaPlugin
                 TestSettings.AlwaysDive = !TestSettings.AlwaysDive;
                 Log(TestSettings.AlwaysDive ? "Salvagers will always go to the wreck. Reload the level to see it." : "Salvagers will skip wrecks that are behind them.");
             });
+        DebugConsole.RegisterCommand(MineCommand,
+            MineCommand + ": Toggles whether salvagers go mining in a cave instead, behind some ice if possible. Affects the next level you load.",
+            CommandFlags.DoNotRelayToServer, _ =>
+            {
+                TestSettings.MineInstead = !TestSettings.MineInstead;
+                Log(TestSettings.MineInstead ? "Salvagers will go mining in a cave. Reload the level to see it." : "Salvagers will go to wrecks again.");
+            });
         DebugConsole.NewMessage("Salvagers Find Wrecks: loaded.");
     }
 
@@ -34,12 +41,17 @@ public sealed class Plugin : IBarotraumaPlugin
     public void OnContentLoaded() { }
 
     // The game removes this plugin's Harmony patches by itself when it unloads.
-    public void Dispose() => DebugConsole.DeregisterCommand(AlwaysDiveCommand);
+    public void Dispose()
+    {
+        DebugConsole.DeregisterCommand(AlwaysDiveCommand);
+        DebugConsole.DeregisterCommand(MineCommand);
+    }
 }
 
 public static class TestSettings
 {
     public static bool AlwaysDive;
+    public static bool MineInstead;
 }
 
 // Remembers when the game is choosing where an NPC encounter sub should spawn.
@@ -56,7 +68,14 @@ public static class EncounterPositionScope
     public static void Postfix(SubmarineEncounterMission __instance, List<Vector2> ___patrolPositions, ref bool ___shouldFlipSub, ref Vector2 preferredSpawnPos)
     {
         Submarine sub = __instance.MissionSub;
-        if (__instance.EncounterType != EncounterType.Wreck || sub == null) { return; }
+        if (sub == null) { return; }
+        if (__instance.EncounterType == EncounterType.Cave || (__instance.EncounterType == EncounterType.Wreck && TestSettings.MineInstead))
+        {
+            try { GoMining(__instance, sub, ___patrolPositions, ref ___shouldFlipSub, ref preferredSpawnPos); }
+            catch (System.Exception e) { Plugin.LogError("Couldn't send the miners to a cave", e); }
+            return;
+        }
+        if (__instance.EncounterType != EncounterType.Wreck) { return; }
 
         Submarine wreck = Parking.FindWreck(preferredSpawnPos);
         Vector2 parkingSpot = preferredSpawnPos;
@@ -74,7 +93,7 @@ public static class EncounterPositionScope
                     ___shouldFlipSub = end.X < start.X; // face the way they're going
                     ___patrolPositions.Clear();
                     ___patrolPositions.Add(end);
-                    Voyage.SetTravelingOn(sub);
+                    Voyage.SetTravelingOn(sub, () => Loot.Stock(sub));
                     Plugin.Log("Salvagers are done with the wreck and traveling on.");
                     return;
                 }
@@ -100,6 +119,37 @@ public static class EncounterPositionScope
         }
         ___patrolPositions.Clear();
         ___patrolPositions.Add(parkingSpot);
+    }
+
+    private static void GoMining(SubmarineEncounterMission mission, Submarine sub, List<Vector2> patrolPositions, ref bool shouldFlipSub, ref Vector2 spawnPos)
+    {
+        bool isTest = TestSettings.AlwaysDive || TestSettings.MineInstead;
+        bool canTravel = Voyage.TryFindStart(mission, sub, out Vector2 start);
+        Vector2 end = Voyage.GetJourneyEnd(mission);
+        // Whether there's still a cave ahead of them.
+        Mine mine = Mine.Find(sub, canTravel ? start : null, preferIce: TestSettings.MineInstead,
+            isOnTheWay: spot => isTest || !canTravel || !Voyage.IsBehind(mission, start, spot));
+        patrolPositions.Clear();
+        if (mine == null && canTravel && Voyage.HasRoute(start, end))
+        {
+            spawnPos = start;
+            shouldFlipSub = end.X < start.X;
+            patrolPositions.Add(end);
+            Voyage.SetTravelingOn(sub, () => Vein.Stock(sub));
+            Plugin.Log("Miners are done with the cave and traveling on.");
+            return;
+        }
+        if (mine == null)
+        {
+            patrolPositions.Add(spawnPos);
+            Plugin.Log("Miners couldn't find a cave that they can get to.");
+            return;
+        }
+        spawnPos = canTravel ? start : mine.Spot;
+        shouldFlipSub = mine.Spot.X < spawnPos.X || (!canTravel && mine.Mouth.X < spawnPos.X);
+        patrolPositions.Add(mine.Spot);
+        Voyage.SetParkingSpot(sub, mine, end);
+        Plugin.Log($"Miners are on their way to a cave, {Vector2.Distance(spawnPos, mine.Spot):0} units away.");
     }
 
     // A finalizer runs even if the original method throws, so the flag can't get stuck on.
