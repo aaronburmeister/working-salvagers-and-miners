@@ -101,7 +101,10 @@ public sealed class DoorCutter
         ai.SteeringManager.Reset();
         Vector2 away = character.WorldPosition - Door.Item.WorldPosition;
         if (away.LengthSquared() < WaitingDistance * WaitingDistance) { Swim(Away(away)); }
-        else { ai.FaceTarget(Door.Item); }
+        // Keep the gun on the door, also while backing away from it.
+        character.CursorPosition = Door.Item.WorldPosition - (character.Submarine?.Position ?? Vector2.Zero);
+        character.SetInput(InputType.Aim, hit: false, held: true);
+        ai.FaceTarget(Door.Item);
     }
 
     private bool Hold(Item item)

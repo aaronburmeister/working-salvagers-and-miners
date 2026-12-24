@@ -19,16 +19,19 @@ public interface IDiver
     Hull CurrentRoom { get; }
     /// <summary>The door where they're ready to protect whoever's cutting it open.</summary>
     Door GuardedDoor { get; }
+    bool IsCollecting { get; }
 }
 
 /// <summary>
-/// The plan that a group of divers shares. They go in together, move from room to room together for a while, and go home together.
+/// The plan that a group of divers shares. They go in together, search every room together, then spread out
+/// and keep looking around for a while, and go home together.
 /// </summary>
 public sealed class SearchParty
 {
     public const double StayTime = 300;
     private const float SearchTimePerRoom = 15;
     private const double MaxWaitInRoom = 30;
+    private const double MaxExtraTimeToCollect = 25;
 
     private readonly List<IDiver> members = new();
     private readonly List<Entrance> entrances; // the ones that are left to try, best first
@@ -37,8 +40,11 @@ public sealed class SearchParty
     private double? enteredTime, firstArrivalTime, searchEndTime;
 
     public Entrance Entrance => entrances.FirstOrDefault();
-    /// <summary>The room that everyone is going to, or searching.</summary>
-    public Hull Room { get; private set; }
+    /// <summary>Whether every room has been searched, so there's no need to stick together anymore.</summary>
+    public bool IsSpreadOut { get; private set; }
+    // The room that everyone is going to, or searching, until they spread out.
+    private Hull sharedRoom;
+    private readonly Dictionary<IDiver, (Hull room, double? endTime)> ownRooms = new();
     /// <summary>Set when it's time for everyone to go home.</summary>
     public string HomeReason { get; private set; }
 
@@ -46,8 +52,11 @@ public sealed class SearchParty
     {
         this.entrances = entrances.ToList();
         this.now = now;
-        Room = Entrance?.Rooms[0];
+        sharedRoom = Entrance?.Rooms[0];
     }
+
+    /// <summary>The room that this diver should go to or search, or null if there's nothing left to do.</summary>
+    public Hull RoomFor(IDiver diver) => IsSpreadOut && ownRooms.TryGetValue(diver, out var own) ? own.room : sharedRoom;
 
     public void Join(IDiver diver) => members.Add(diver);
 
@@ -64,7 +73,7 @@ public sealed class SearchParty
 
     public bool IsEveryoneAtTheEntrance(IDiver diver) => OthersThan(diver).All(m => m.IsAtEntrance || m.IsInWreck);
 
-    public bool IsCovered(IDiver cutter, Door door) => OthersThan(cutter).All(m => m.GuardedDoor == door);
+    public bool IsCovered(IDiver cutter, Door door) => IsSpreadOut || OthersThan(cutter).All(m => m.GuardedDoor == door);
 
     public void Arrive()
     {
@@ -72,41 +81,61 @@ public sealed class SearchParty
         firstArrivalTime ??= now();
     }
 
-    /// <summary>Called all the time by everyone who's searching the current room.</summary>
-    public void Search()
+    /// <summary>Called all the time by everyone who's searching their room.</summary>
+    public void Search(IDiver diver)
     {
+        if (IsSpreadOut) { SearchAlone(diver); return; }
         if (searchEndTime == null)
         {
             // The search starts when everyone's there. If somebody got held up, don't wait forever.
-            bool isComplete = members.Where(m => m.IsTakingPart).All(m => m.CurrentRoom == Room);
-            if (isComplete || now() > firstArrivalTime + MaxWaitInRoom) { searchEndTime = now() + SearchTimePerRoom * Rand.Range(0.7f, 1.3f); }
+            bool isComplete = members.Where(m => m.IsTakingPart).All(m => m.CurrentRoom == sharedRoom);
+            if (isComplete || now() > firstArrivalTime + MaxWaitInRoom) { searchEndTime = GetEndTime(); }
         }
-        else if (now() > searchEndTime) { GoToNextRoom(); }
+        else if (now() > searchEndTime && (now() > searchEndTime + MaxExtraTimeToCollect || !members.Any(m => m.IsTakingPart && m.IsCollecting))) { GoToNextRoom(); }
     }
+
+    private void SearchAlone(IDiver diver)
+    {
+        var (room, endTime) = ownRooms[diver];
+        if (endTime == null) { ownRooms[diver] = (room, GetEndTime()); }
+        else if (now() > endTime && !diver.IsCollecting) { ChooseOwnRoom(diver, room); }
+    }
+
+    private double GetEndTime() => now() + SearchTimePerRoom * Rand.Range(0.7f, 1.3f);
 
     private void GoToNextRoom()
     {
-        visited.Add(Room);
+        visited.Add(sharedRoom);
         firstArrivalTime = searchEndTime = null;
-        var options = Entrance.Rooms.Where(r => r != Room && !unreachable.Contains(r)).ToList();
-        if (options.Count == 0)
+        if (Entrance.Rooms.All(unreachable.Contains))
         {
-            if (unreachable.Contains(Room)) { Room = null; GoHome(enteredTime == null ? "couldn't get into the wreck" : "nowhere left to go"); }
+            sharedRoom = null;
+            GoHome(enteredTime == null ? "couldn't get into the wreck" : "nowhere left to go");
             return;
         }
-        if (options.All(visited.Contains))
-        {
-            // Another round, in a different order.
-            visited.Clear();
-            visited.Add(Room);
-            Room = options.GetRandomUnsynced();
-        }
-        else { Room = options.First(r => !visited.Contains(r)); }
+        Hull next = Entrance.Rooms.FirstOrDefault(r => !visited.Contains(r) && !unreachable.Contains(r));
+        if (next != null) { sharedRoom = next; return; }
+        foreach (IDiver diver in members) { ChooseOwnRoom(diver, sharedRoom); }
+        IsSpreadOut = true;
+        Plugin.Log("The divers have searched every room, so they're spreading out.");
     }
 
-    public void SkipRoom(Hull room)
+    // Any room will do, as long as nobody else is there.
+    private void ChooseOwnRoom(IDiver diver, Hull previous)
     {
-        if (room != Room) { return; }
+        var taken = ownRooms.Where(o => o.Key != diver && o.Key.IsTakingPart).Select(o => o.Value.room).ToHashSet();
+        var options = Entrance.Rooms.Where(r => r != previous && !unreachable.Contains(r)).ToList();
+        var free = options.Where(r => !taken.Contains(r)).ToList();
+        Hull room = free.Count > 0 ? free.GetRandomUnsynced() : unreachable.Contains(previous) ? options.GetRandomUnsynced() : previous;
+        ownRooms[diver] = (room, null);
+        if (room == null) { GoHome("nowhere left to go"); }
+    }
+
+    public void SkipRoom(IDiver diver, Hull room)
+    {
+        if (room != RoomFor(diver)) { return; }
+        // When they're spread out, everyone's been everywhere already. So it's not the room, they just had some trouble getting there.
+        if (IsSpreadOut) { ChooseOwnRoom(diver, room); return; }
         unreachable.Add(room);
         GoToNextRoom();
     }
@@ -120,8 +149,8 @@ public sealed class SearchParty
         visited.Clear();
         unreachable.Clear();
         firstArrivalTime = searchEndTime = null;
-        Room = Entrance?.Rooms[0];
-        if (Room == null) { GoHome("couldn't get into the wreck"); }
+        sharedRoom = Entrance?.Rooms[0];
+        if (sharedRoom == null) { GoHome("couldn't get into the wreck"); }
         return true;
     }
 }

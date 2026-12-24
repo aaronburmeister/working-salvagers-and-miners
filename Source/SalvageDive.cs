@@ -16,7 +16,7 @@ namespace SalvagersFindWrecks;
 /// </summary>
 public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
 {
-    private enum Stage { Leaving, SwimmingToWreck, Searching, Returning }
+    private enum Stage { Leaving, SwimmingToWreck, Searching, Returning, Unloading }
 
     private const float MaxTimeOutside = 660;
     private const float MaxWaitAtEntrance = 40;
@@ -40,6 +40,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
 
     private readonly Submarine home, wreck;
     private readonly SearchParty party;
+    private readonly Loot loot;
     private readonly bool canEnterWreck;
     private Hull room; // the one they're going to or searching
     private List<Exit> exits; // of the sub or wreck they're leaving, the ones that are left to try
@@ -70,23 +71,27 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
     // Otherwise they refuse to go anywhere near a flooded room.
     public override bool IgnoreUnsafeHulls => true;
 
-    public SalvageDive(Character character, AIObjectiveManager objectiveManager, Submarine home, Submarine wreck, SearchParty party)
+    public SalvageDive(Character character, AIObjectiveManager objectiveManager, Submarine home, Submarine wreck, SearchParty party, Loot loot)
         : base(character, objectiveManager, priorityModifier: 1)
     {
         this.home = home;
         this.wreck = wreck;
         this.party = party;
+        this.loot = loot;
         canEnterWreck = party.Entrance != null;
         cutter = new DoorCutter(character, isCovered: door => party.IsCovered(this, door));
         party.Join(this);
     }
 
     string IDiver.Name => character.Name;
-    public bool IsTakingPart => !Finished && stage != Stage.Returning && !character.Removed && !character.IsDead && !character.IsIncapacitated;
+    public bool IsTakingPart => !Finished && stage is not (Stage.Returning or Stage.Unloading) && !character.Removed && !character.IsDead && !character.IsIncapacitated;
     public bool IsLost => leftHomeTime != null && !Finished && (character.Removed || character.IsDead);
     public bool IsAtEntrance => atEntrance;
     public bool IsInWreck => character.Submarine == wreck;
     public Hull CurrentRoom => character.CurrentHull;
+    public bool IsCollecting => collecting != null;
+    /// <summary>Whether the sub can leave without leaving them behind.</summary>
+    public bool IsHome => Finished || stage == Stage.Unloading;
     public Door GuardedDoor => cutter.IsOnGuard ? cutter.Door : null;
 
     public override void Update(float deltaTime)
@@ -97,7 +102,8 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
         if (isActive) { CheckPushOff(deltaTime); }
         if (character.Submarine == home)
         {
-            if (stage != Stage.Returning && party.HomeReason != null)
+            if (stage == Stage.Unloading) { CheckUnloading(deltaTime); }
+            else if (stage != Stage.Returning && party.HomeReason != null)
             {
                 Log("doesn't have to go anymore.");
                 StopLeaving();
@@ -118,7 +124,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
         if (!isActive) { return; }
         if (stage == Stage.SwimmingToWreck && canEnterWreck)
         {
-            if (room != party.Room) { StopGoingToRoom(); }
+            if (room != party.RoomFor(this)) { StopGoingToRoom(); }
             else if (room != null && character.CurrentHull == room) { ArriveInRoom(); return; }
         }
         if (isSwimming || (goTo != null && !isPushingOff) || goHome != null) { CheckProgress(deltaTime); }
@@ -215,6 +221,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
                 case Stage.SwimmingToWreck: SwimToWreck(deltaTime); break;
                 case Stage.Searching: Search(deltaTime); break;
                 case Stage.Returning: Return(deltaTime); break;
+                case Stage.Unloading: Unload(); break;
             }
         }
         catch (Exception e)
@@ -413,7 +420,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
             else if (SwimTo(lookout, deltaTime)) { StartSearching(); }
             return;
         }
-        if (party.Room == null) { return; } // everyone's about to go home
+        if (party.RoomFor(this) == null) { return; } // everyone's about to go home
         if (character.Submarine != wreck)
         {
             WayPoint entrance = party.Entrance.Outside;
@@ -438,7 +445,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
             }
             entranceTimer = MaxWaitAtEntrance;
         }
-        room = party.Room;
+        room = party.RoomFor(this);
         if (!OpenTheWay(room, deltaTime)) { return; }
         Hull target = room;
         TryAddSubObjective(ref goTo, () => new AIObjectiveGoTo(target, character, objectiveManager)
@@ -544,7 +551,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
         Vector2 position = isRoom ? failedRoom.WorldPosition : party.Entrance.Outside.WorldPosition;
         Log($"couldn't get to {(isRoom ? $"room {failedRoom.DisplayName?.Value}" : "the entrance")} ({reason}). They're {(isInside ? "inside" : "outside")} the wreck, "
             + $"{(int)(Vector2.Distance(character.WorldPosition, position) / 100)} m away from it.");
-        if (isInside) { party.SkipRoom(failedRoom); }
+        if (isInside) { party.SkipRoom(this, failedRoom); }
         else
         {
             atEntrance = false;
@@ -569,14 +576,103 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
             if (searchTimer <= 0) { StartReturning("done"); }
             return;
         }
-        party.Search();
-        if (party.Room != room || character.CurrentHull != room)
+        party.Search(this);
+        if (party.RoomFor(this) != room || character.CurrentHull != room)
         {
+            StopCollecting();
             ResetProgress();
             stage = Stage.SwimmingToWreck;
             return;
         }
-        LookAround(deltaTime);
+        if (!Collect(deltaTime)) { LookAround(deltaTime); }
+    }
+
+    private const float MaxTimePerItem = 12;
+    private const float ReachDistance = 110;
+    private const float MaxUnloadingTime = 60;
+    private readonly HashSet<Item> collected = new(), ignored = new();
+    private Item collecting;
+    private float collectTimer, unloadTimer;
+    private List<Item> cabinets;
+
+    // Returns false if there's nothing (else) to pick up in this room.
+    private bool Collect(float deltaTime)
+    {
+        if (collecting != null && !loot.IsAvailable(collecting)) { StopCollecting(); } // somebody else was faster
+        if (collecting == null)
+        {
+            collecting = loot.Claim(room, character, ignored);
+            collectTimer = 0;
+            if (collecting == null) { return false; }
+        }
+        collectTimer += deltaTime;
+        if (collectTimer > MaxTimePerItem)
+        {
+            ignored.Add(collecting);
+            StopCollecting();
+            return false;
+        }
+        Item place = Loot.PlaceOf(collecting);
+        Vector2 toPlace = place.WorldPosition - character.WorldPosition;
+        SteeringManager.Reset();
+        HumanAIController.FaceTarget(place);
+        if (toPlace.Length() > ReachDistance)
+        {
+            if (!character.AnimController.InWater) { toPlace.Y = 0; }
+            if (toPlace.LengthSquared() > 1) { SteeringManager.SteeringManual(deltaTime, Vector2.Normalize(toPlace)); }
+            return true;
+        }
+        if (character.Inventory.TryPutItem(collecting, character, AnySlot))
+        {
+            collected.Add(collecting);
+            Log($"found something: {collecting.Name}.");
+        }
+        else { ignored.Add(collecting); } // no room for it
+        StopCollecting();
+        return true;
+    }
+
+    private static readonly List<InvSlotType> AnySlot = new() { InvSlotType.Any };
+
+    private void StopCollecting()
+    {
+        if (collecting != null) { loot.Unclaim(collecting); }
+        collecting = null;
+    }
+
+    private IEnumerable<Item> Haul => collected.Where(i => !i.Removed && i.GetRootInventoryOwner() == character);
+
+    // Put what they found in the nearest cabinets on their sub.
+    private void Unload()
+    {
+        if (!Haul.Any()) { Finished = true; return; }
+        cabinets ??= Item.ItemList.Where(i => i.Submarine == home && !i.Removed && !i.IsHidden && Loot.IsCabinet(i))
+            .OrderBy(i => Vector2.DistanceSquared(i.WorldPosition, character.WorldPosition)).ToList();
+        cabinets.RemoveAll(c => !Haul.Any(c.GetComponent<ItemContainer>().Inventory.CanBePut));
+        if (cabinets.Count == 0)
+        {
+            Log("kept what they found, because the cabinets are full.");
+            Finished = true;
+            return;
+        }
+        Item cabinet = cabinets[0];
+        TryAddSubObjective(ref goTo, () => new AIObjectiveGoTo(cabinet, character, objectiveManager),
+            onCompleted: () =>
+            {
+                RemoveSubObjective(ref goTo);
+                cabinets.Remove(cabinet);
+                int stored = Haul.ToList().Count(i => cabinet.GetComponent<ItemContainer>().Inventory.TryPutItem(i, character));
+                if (stored > 0) { Log($"stored {stored} items on the sub."); }
+            },
+            onAbandon: () => { RemoveSubObjective(ref goTo); cabinets.Remove(cabinet); });
+    }
+
+    private void CheckUnloading(float deltaTime)
+    {
+        unloadTimer += deltaTime;
+        if (unloadTimer < MaxUnloadingTime) { return; }
+        RemoveSubObjective(ref goTo);
+        Finished = true;
     }
 
     // Slowly move about in the room, so that it looks like they're actually searching it.
@@ -605,6 +701,7 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
         if (!wasTrapped) { Log($"is heading home ({reason})."); }
         if (stage != Stage.Leaving) { StopLeaving(); }
         cutter.Stop();
+        StopCollecting();
         ResetProgress();
         // Nobody stays behind on their own.
         if (IsTakingPart) { party.GoHome($"{character.Name} is going back"); }
@@ -617,7 +714,8 @@ public sealed class SalvageDive : AIObjectiveExploreOutside, IDiver
         {
             RemoveSubObjective(ref goHome);
             Log("is back on the sub.");
-            Finished = true;
+            RemoveSubObjective(ref goTo);
+            stage = Stage.Unloading;
             return;
         }
         if (character.Submarine == wreck)

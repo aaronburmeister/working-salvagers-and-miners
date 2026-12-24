@@ -96,7 +96,7 @@ public static class EncounterPositionScope
                 Plugin.Log("Salvagers couldn't find a route to the wreck, so they start next to it.");
             }
             ___shouldFlipSub = wreck.WorldPosition.X < preferredSpawnPos.X; // face the wreck
-            Voyage.SetParkingSpot(sub, wreck, parkingSpot);
+            Voyage.SetParkingSpot(sub, wreck, parkingSpot, Voyage.GetJourneyEnd(__instance));
         }
         ___patrolPositions.Clear();
         ___patrolPositions.Add(parkingSpot);
@@ -139,6 +139,7 @@ public static class AllowSteering
         if (___shipCommandManager != null && Voyage.HasDestination(__instance.MissionSub))
         {
             ___shipCommandManager.AllowPatrolling = true;
+            Voyage.SetCommander(__instance.MissionSub, ___shipCommandManager);
         }
     }
 }

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Barotrauma;
+using Barotrauma.Networking;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
@@ -17,12 +18,60 @@ public sealed class DiveTeam
     private readonly Submarine sub, wreck;
     private readonly Dictionary<Character, SalvageDive> dives = new();
     private double? departureTime;
-    private bool sent;
+    private bool sent, hasPlacedLoot;
+    private readonly Loot loot;
+    private readonly List<(Character diver, SalvageDive dive)> all = new();
+    private double sentTime, doneTime;
+
+    private const float DelayBeforeLeaving = 10;
+    private const float MaxTimeAway = 1200; // don't wait forever for someone who's lost
+
+    /// <summary>True once everyone who's still alive is back on board, so there's nothing left to do here.</summary>
+    public bool IsDone { get; private set; }
 
     public DiveTeam(Submarine sub, Submarine wreck)
     {
         this.sub = sub;
         this.wreck = wreck;
+        loot = new Loot(wreck);
+    }
+
+    /// <summary>Called regularly from the start of the round, so that the player has a chance to get there first.</summary>
+    public void PlaceLoot()
+    {
+        if (hasPlacedLoot) { return; }
+        hasPlacedLoot = true;
+        if (!FindDivers().Any()) { return; }
+        try { loot.Place(); }
+        catch (System.Exception e) { Plugin.LogError("Couldn't place the extra salvage", e); }
+    }
+
+    private IEnumerable<Character> FindDivers() => Character.CharacterList.Where(c =>
+        c.Submarine == sub && !c.IsDead && c.AIController is HumanAIController &&
+        c.HumanPrefab != null && c.HumanPrefab.Identifier.StartsWith(DiverIdentifierPrefix));
+
+    private void CheckIfDone()
+    {
+        // If nobody could be sent out, there's nobody to wait for either, so they just leave.
+        if (!sent || IsDone) { return; }
+        double now = Timing.TotalTimeUnpaused;
+        bool isWaiting = all.Any(d => !d.diver.Removed && !d.diver.IsDead && !d.dive.IsHome);
+        if (isWaiting && now < sentTime + MaxTimeAway) { doneTime = 0; return; }
+        if (doneTime == 0) { doneTime = now + DelayBeforeLeaving; }
+        if (now < doneTime) { return; }
+        IsDone = true;
+        if (all.Count > 0 && all.All(d => d.diver.Removed || d.diver.IsDead)) { ReportLoss(); }
+    }
+
+    // Let the player know, because it's a hint about what's waiting in that wreck.
+    private void ReportLoss()
+    {
+        Character speaker = Character.CharacterList.Where(c => c.Submarine == sub && !c.IsDead && !c.IsIncapacitated && c.IsHuman)
+            .OrderByDescending(c => c.HasJob("captain")).FirstOrDefault();
+        if (speaker == null) { return; }
+        GameMain.GameSession?.CrewManager?.AddSinglePlayerChatMessage(speaker.Name,
+            "To anyone listening: we've lost our divers in that wreck. Whatever's in there, it can keep it. We're leaving.", ChatMessageType.Radio, speaker);
+        Plugin.Log("All divers are lost.");
     }
 
     /// <summary>Called regularly while the sub is parked.</summary>
@@ -46,13 +95,13 @@ public sealed class DiveTeam
             diver.ForceOffensiveCombatBehavior = false;
             if (diver.AIController is HumanAIController ai && ai.ObjectiveManager.ForcedOrder == dive) { ai.ObjectiveManager.ClearForcedOrder(); }
         }
+        CheckIfDone();
     }
 
     private void Send()
     {
-        var divers = Character.CharacterList.Where(c =>
-            c.Submarine == sub && !c.IsDead && !c.IsIncapacitated && c.AIController is HumanAIController &&
-            c.HumanPrefab != null && c.HumanPrefab.Identifier.StartsWith(DiverIdentifierPrefix)).ToList();
+        sentTime = Timing.TotalTimeUnpaused;
+        var divers = FindDivers().Where(c => !c.IsIncapacitated).ToList();
         if (divers.Count == 0) { Plugin.Log("There are no divers on board."); return; }
 
         // The one with the cutter decides where they can get in.
@@ -64,8 +113,9 @@ public sealed class DiveTeam
         for (int i = 0; i < divers.Count; i++)
         {
             var manager = ((HumanAIController)divers[i].AIController).ObjectiveManager;
-            var dive = new SalvageDive(divers[i], manager, sub, wreck, party);
+            var dive = new SalvageDive(divers[i], manager, sub, wreck, party, loot);
             dives.Add(divers[i], dive);
+            all.Add((divers[i], dive));
             manager.SetForcedOrder(dive);
             // Otherwise they swim straight away from any enemy, even into a dead end, and never hold their ground.
             divers[i].ForceOffensiveCombatBehavior = true;

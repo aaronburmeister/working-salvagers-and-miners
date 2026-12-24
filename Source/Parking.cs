@@ -53,6 +53,45 @@ public static class Parking
         return false;
     }
 
+    /// <summary>If the wreck is between the sub and where it's going: the places to pass to get over (or under) it. Otherwise nothing.</summary>
+    public static List<Vector2> FindWayAround(Submarine sub, Submarine wreck, Vector2 target)
+    {
+        Rectangle borders = sub.GetDockedBorders();
+        Vector2 offset = CenterOf(borders), size = new(borders.Width, borders.Height);
+        Vector2 start = sub.WorldPosition + offset, wreckCenter = wreck.WorldPosition + CenterOf(wreck.Borders);
+        int direction = Math.Sign(target.X - start.X);
+        Vector2 touching = (size + new Vector2(wreck.Borders.Width, wreck.Borders.Height)) / 2;
+        float farSide = wreckCenter.X + direction * (touching.X + PassingGap);
+        if ((farSide - start.X) * direction <= 0 || (wreckCenter.X - start.X) * direction <= 0) { return new(); }
+
+        foreach (float height in PassingHeights)
+        {
+            foreach (int side in new[] { 1, -1 })
+            {
+                float y = wreckCenter.Y + side * (touching.Y + height);
+                // Already high or low enough?
+                if ((start.Y - y) * side > 0) { y = start.Y; }
+                Vector2 first = new(start.X, y), last = new(farSide, y);
+                if (IsOpenWater(Level.Loaded, first, size) && IsOpenWater(Level.Loaded, new Vector2(wreckCenter.X, y), size) && IsOpenWater(Level.Loaded, last, size) &&
+                    IsWideEnough(start, first, size.X, true) && IsWideEnough(first, last, size.Y, false) &&
+                    !OverlapsAnotherSub(sub, first, size, 0) && !OverlapsAnotherSub(sub, last, size, 0))
+                {
+                    return new() { first - offset, last - offset };
+                }
+            }
+        }
+        return new();
+    }
+
+    private const float PassingGap = 600;
+    private static readonly float[] PassingHeights = { 500, 900, 1500 };
+
+    private static bool IsWideEnough(Vector2 from, Vector2 to, float width, bool isVertical)
+    {
+        Vector2 side = isVertical ? new Vector2(width / 2, 0) : new Vector2(0, width / 2);
+        return HasClearPath(from, to) && HasClearPath(from + side, to + side) && HasClearPath(from - side, to - side);
+    }
+
     public static IEnumerable<Vector2> Candidates(Vector2 wreckCenter, Vector2 wreckSize, Vector2 subSize, bool preferLeft)
     {
         Vector2 touching = (wreckSize + subSize) / 2;
