@@ -12,12 +12,15 @@ public abstract class DiveTeam
 {
     // Set in NPCs.xml in the "Working Salvagers and Miners" mod.
     private const string DiverIdentifierPrefix = "salvagediver";
-    private const float DelayAfterParking = 8;
-    private const float MaxParkingError = 600;
+    private const float DelayAfterParking = 5;
+    private const float MaxParkingError = 300;
+    private const float MaxDriftSpeed = 0.25f;
+    private const float MaxTimeToSettle = 45;
+    private const float CloseEnough = 1500;
 
     protected readonly Submarine sub;
     private readonly Dictionary<Character, Dive> dives = new();
-    private double? departureTime;
+    private double? departureTime, arrivalTime;
     private bool sent, hasPrepared;
     private readonly List<(Character diver, Dive dive)> all = new();
     private double sentTime, doneTime;
@@ -79,13 +82,16 @@ public abstract class DiveTeam
         Plugin.Log("All divers are lost.");
     }
 
-    /// <summary>Called regularly while the sub is parked.</summary>
+    /// <summary>Called regularly once the sub has arrived.</summary>
     public void Update(float distanceToSpot)
     {
         if (!sent)
         {
             // Wait until the sub has settled down.
-            if (distanceToSpot > MaxParkingError) { departureTime = null; return; }
+            arrivalTime ??= Timing.TotalTimeUnpaused;
+            bool isSettled = distanceToSpot < MaxParkingError && sub.Velocity.Length() < MaxDriftSpeed;
+            // There may be a current that keeps them moving.
+            if (!isSettled && (Timing.TotalTimeUnpaused < arrivalTime + MaxTimeToSettle || distanceToSpot > CloseEnough)) { departureTime = null; return; }
             departureTime ??= Timing.TotalTimeUnpaused + DelayAfterParking;
             if (Timing.TotalTimeUnpaused < departureTime) { return; }
             sent = true;

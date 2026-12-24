@@ -103,7 +103,7 @@ public sealed class CaveSwimmer
         int last = Math.Min(index + MaxLookAhead, path.Count - 1), farthest = -1;
         for (int i = index; i <= last && !IsIce(path[i]); i++)
         {
-            if (SwimRoute.IsClear(position, path[i].Position)) { farthest = i; }
+            if (SwimRoute.IsClear(position, path[i].Position) && map.IsSafeShortcut(position, path, index, i)) { farthest = i; }
         }
         if (farthest >= 0) { index = farthest; }
         offTrackTimer = farthest >= 0 ? 0 : offTrackTimer + LookInterval;

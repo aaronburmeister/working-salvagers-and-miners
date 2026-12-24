@@ -68,6 +68,31 @@ public abstract class Dive : AIObjectiveExploreOutside
         this.home = home;
     }
 
+    private const float SwapOxygen = 12; // percent left in the tank
+
+    /// <summary>What's left in the tank in their suit and in spare ones, in percent of a full tank. 0 if they aren't wearing a suit.</summary>
+    protected float OxygenLeft =>
+        HumanAIController.HasDivingSuit(character, 0.1f) ? TankOf(WornSuit).ConditionPercentage + SpareTanks.Sum(t => t.ConditionPercentage) : 0;
+
+    private Item WornSuit => HumanAIController.HasDivingSuit(character, out Item suit, requireOxygenTank: false) ? suit : null;
+    private static Item TankOf(Item suit) => suit?.OwnInventory?.AllItems.FirstOrDefault(i => i.HasTag(Tags.OxygenSource));
+    private IEnumerable<Item> SpareTanks => character.Inventory.AllItems.Where(i => i.HasTag(Tags.OxygenSource) && i.ParentInventory == character.Inventory && i.Condition > 0);
+
+    // Gas in caves only drains the tank in the suit, so spares are still full.
+    protected void CheckOxygen()
+    {
+        if (WornSuit is not { OwnInventory: { } container } suit) { return; }
+        Item old = TankOf(suit);
+        if (old != null && old.ConditionPercentage > SwapOxygen) { return; }
+        Item spare = SpareTanks.OrderByDescending(t => t.ConditionPercentage).FirstOrDefault();
+        if (spare == null || spare.ConditionPercentage <= SwapOxygen) { return; }
+        old?.Drop(character);
+        if (!container.TryPutItem(spare, character)) { return; }
+        // Keep the empty one, if there's room. They can be refilled.
+        if (old != null) { character.Inventory.TryPutItem(old, character, AnySlot); }
+        Log("switched to a fresh oxygen tank.");
+    }
+
     /// <summary>Does the next step of the dive.</summary>
     protected abstract void Continue(float deltaTime);
 

@@ -74,7 +74,9 @@ public sealed class Vein
             .Where(w => w.Edge.NextToCave && cave.Area.Contains(w.EdgeCenter) && w.Edge.Length >= minWidth)
             .Where(w => otherOre.None(o => Vector2.Distance(o, w.EdgeCenter) < DistFromOtherOre)).ToList();
         walls.Shuffle(Rand.RandSync.Unsynced);
+        // The safest one, and behind ice if that's wanted. The wall is random otherwise.
         (Level.ClusterLocation wall, Vector2 normal, Vector2 front, List<PathPoint> path)? best = null;
+        float bestScore = float.MaxValue;
         foreach (var wall in walls)
         {
             Vector2 normal = wall.Edge.GetNormal(wall.Cell);
@@ -83,9 +85,10 @@ public sealed class Vein
             if (Vector2.Dot(front - wall.EdgeCenter, normal) < 30 || !Parking.HasClearPath(front, wall.EdgeCenter + normal * 40)) { continue; }
             var way = reach.PathTo(front);
             if (CaveMap.LengthOf(way) > maxLength) { continue; }
-            best ??= (wall, normal, front, way);
-            if (!preferIce) { break; }
-            if (way.Any(p => p.Ice != null)) { best = (wall, normal, front, way); break; }
+            float score = way.Count(p => p.IsDangerous) + (map.IsDangerous(front) || map.IsDangerous(wall.EdgeCenter) ? 100 : 0) + (preferIce && way.All(p => p.Ice == null) ? 1000 : 0);
+            if (score >= bestScore) { continue; }
+            (best, bestScore) = ((wall, normal, front, way), score);
+            if (score == 0) { break; }
         }
         if (best is not { } spot) { return null; }
 

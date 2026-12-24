@@ -25,7 +25,7 @@ public sealed class MiningDive : Dive
     private readonly Cutter cutter;
     private readonly CaveSwimmer swimmer;
     private readonly HashSet<Item> ignored = new();
-    private readonly float minOxygen;
+    private float minOxygen;
 
     private Stage stage = Stage.Leaving;
     private Item collecting;
@@ -38,8 +38,8 @@ public sealed class MiningDive : Dive
     {
         this.mine = mine;
         this.party = party;
-        minOxygen = Math.Clamp(10 + mine.Length / 100 * OxygenPerMeter, MinOxygen, 50);
-        cutter = new Cutter(character, isCovered: target => party.IsCovered(this, target));
+        minOxygen = Math.Max(10 + mine.Effort / 100 * OxygenPerMeter, MinOxygen);
+        cutter = new Cutter(character, isCovered: target => party.IsCovered(this, target), isDangerous: mine.Map.IsDangerous);
         swimmer = new CaveSwimmer(mine.Map, home);
         party.Join(this);
     }
@@ -76,13 +76,19 @@ public sealed class MiningDive : Dive
             return;
         }
 
-        leftHomeTime ??= Timing.TotalTimeUnpaused;
+        if (leftHomeTime == null)
+        {
+            leftHomeTime = Timing.TotalTimeUnpaused;
+            // Enough to get back, but if they don't have much to begin with, at least give it a try.
+            minOxygen = Math.Min(minOxygen, Math.Max(OxygenLeft / 2, MinOxygen));
+        }
+        CheckOxygen();
         LookForEnemies(deltaTime);
         party.Update();
         if (stage == Stage.Returning) { return; }
         if (party.HomeReason != null) { StartReturning(party.HomeReason); }
         else if (Timing.TotalTimeUnpaused > leftHomeTime + MaxTimeOutside) { StartReturning("time's up"); }
-        else if (!HumanAIController.HasDivingSuit(character, minOxygen)) { StartReturning("low on oxygen"); }
+        else if (OxygenLeft < minOxygen) { StartReturning("low on oxygen"); }
     }
 
     protected override void Continue(float deltaTime)
@@ -294,7 +300,7 @@ public sealed class MiningDive : Dive
         {
             lookAroundTimer = Rand.Range(3f, 6f);
             Vector2 spot = mine.Vein.Front + Rand.Vector(Rand.Range(50f, 250f));
-            lookAroundSpot = SwimRoute.IsClear(character.WorldPosition, spot) ? spot : mine.Vein.Front;
+            lookAroundSpot = SwimRoute.IsClear(character.WorldPosition, spot) && !mine.Map.IsDangerous(spot) ? spot : mine.Vein.Front;
         }
         Vector2 toSpot = lookAroundSpot - character.WorldPosition;
         SteeringManager.Reset();

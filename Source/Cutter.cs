@@ -28,6 +28,7 @@ public sealed class Cutter
     private readonly Character character;
     private readonly HumanAIController ai;
     private readonly Func<CutTarget, bool> isCovered;
+    private readonly Func<Vector2, bool> isDangerous;
     private float timer, guardTimer, coverTimer;
     private bool hasStarted;
 
@@ -37,8 +38,10 @@ public sealed class Cutter
     /// <summary>Whether they're ready to protect whoever's cutting.</summary>
     public bool IsOnGuard { get; private set; }
 
-    public Cutter(Character character, Func<CutTarget, bool> isCovered)
+    /// <param name="isDangerous">Places to stay away from while standing guard.</param>
+    public Cutter(Character character, Func<CutTarget, bool> isCovered, Func<Vector2, bool> isDangerous = null)
     {
+        this.isDangerous = isDangerous ?? (_ => false);
         this.isCovered = isCovered;
         this.character = character;
         ai = (HumanAIController)character.AIController;
@@ -102,7 +105,8 @@ public sealed class Cutter
         IsOnGuard = guardTimer > MaxTimeToGetReady || Vector2.Distance(character.WorldPosition, Target.Position) >= WaitingDistance;
         ai.SteeringManager.Reset();
         Vector2 away = character.WorldPosition - Target.Position;
-        if (away.LengthSquared() < WaitingDistance * WaitingDistance) { Swim(Target.Away(away)); }
+        Vector2 direction = Target.Away(away);
+        if (away.LengthSquared() < WaitingDistance * WaitingDistance && !isDangerous(character.WorldPosition + direction * 100)) { Swim(direction); }
         // Keep the gun on the target, also while backing away from it.
         character.CursorPosition = Target.Position - (character.Submarine?.Position ?? Vector2.Zero);
         character.SetInput(InputType.Aim, hit: false, held: true);

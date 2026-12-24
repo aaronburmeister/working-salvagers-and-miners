@@ -22,13 +22,14 @@ public static class Voyage
     // Start parking within this distance, and go back to normal navigation if pushed farther away than the second one.
     private const float ParkDistance = 6000;
     private const float LostSpotDistance = 9000;
+    private const float NearSpot = 1000;
 
     private sealed class Destination
     {
         public Submarine Wreck; // null if they're not going to one
         public Action Stock; // for those who have been there already, and are traveling on
         public Vector2 Spot;
-        public bool Parked;
+        public bool Parked, HasArrived;
         public DiveTeam Divers;
         public Vector2 JourneyEnd;
         public ShipCommandManager Commander;
@@ -173,14 +174,16 @@ public static class Voyage
         float distance = Vector2.Distance(sub.WorldPosition, spot);
         if (destination.Parked)
         {
-            destination.Parked = distance < LostSpotDistance;
+            // Pushed away? Then find the way back, instead of going straight for it.
+            destination.Parked = distance < NearSpot || (distance < LostSpotDistance && CanGoStraight(sub, destination));
         }
-        else if (distance < ParkDistance && IsWayClear(sub, destination))
+        else if (distance < ParkDistance && CanGoStraight(sub, destination))
         {
             destination.Parked = true;
-            Plugin.Log($"{destination.Divers.Name} have reached {destination.Divers.Place}.");
+            if (!destination.HasArrived) { Plugin.Log($"{destination.Divers.Name} have reached {destination.Divers.Place}."); }
+            destination.HasArrived = true;
         }
-        if (destination.Parked) { destination.Divers.Update(distance); }
+        if (destination.HasArrived) { destination.Divers.Update(distance); }
         if (destination.Divers.IsDone) { Leave(sub, destination); }
         return destination.Parked || Navigate(sub, destination, target, out spot);
     }
@@ -226,6 +229,14 @@ public static class Voyage
         if (destination.Detour.Count == 0) { return false; }
         place = destination.Detour.Peek();
         return true;
+    }
+
+    // Whether the whole sub fits through, including the ends.
+    private static bool CanGoStraight(Submarine sub, Destination destination)
+    {
+        Vector2 offset = Parking.CenterOf(sub.GetDockedBorders());
+        SeaMap map = SeaMap.Of(sub);
+        return map.Fits(destination.Spot + offset) ? map.IsClear(sub.WorldPosition + offset, destination.Spot + offset) : IsWayClear(sub, destination);
     }
 
     // "Maintain position" steers in a straight line without avoiding anything, so make sure the whole sub fits through.

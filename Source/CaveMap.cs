@@ -10,7 +10,7 @@ using Voronoi2;
 namespace SalvagersFindWrecks;
 
 /// <summary>A place on the way, and the ice that has to be cut to get there, if any.</summary>
-public readonly record struct PathPoint(Vector2 Position, DestructibleLevelWall Ice);
+public readonly record struct PathPoint(Vector2 Position, DestructibleLevelWall Ice, bool IsDangerous = false);
 
 /// <summary>
 /// A grid of the water in and around a cave, to find the way through it. The game's own waypoints in caves only roughly follow the tunnels,
@@ -24,9 +24,12 @@ public sealed class CaveMap
     private const float IcePenalty = 400; // per step, so a typical chunk is worth a detour of about 30 m
     private const float WallPenalty = 0.5f;
     private const float TroublePenalty = 1500;
+    private const float DangerFactor = 10; // gas drains the oxygen tank that much faster
+    private const float DangerMargin = 80;
+    private const float MaxDangerRadius = 1000; // anything bigger can't be avoided anyway, like the hallucinations in some caves
     private const int MaxSteps = 60000;
 
-    private readonly record struct Cell(bool IsBlocked, DestructibleLevelWall Ice);
+    private readonly record struct Cell(bool IsBlocked, DestructibleLevelWall Ice, bool IsDangerous = false);
 
     private static readonly Point[] Directions = { new(1, 0), new(-1, 0), new(0, 1), new(0, -1), new(1, 1), new(1, -1), new(-1, 1), new(-1, -1) };
     private static readonly Vector2[] Probes =
@@ -39,10 +42,34 @@ public sealed class CaveMap
     /// <summary>Ice that somebody has tried to cut for a long time, without success.</summary>
     public readonly HashSet<DestructibleLevelWall> Uncuttable = new();
 
-    public CaveMap(IEnumerable<LevelWall> walls)
+    // Gas vents, exploding mushrooms, sharp crystals and so on.
+    private readonly List<(Vector2 position, float radius)> dangers;
+
+    public CaveMap(IEnumerable<LevelWall> walls, IEnumerable<(Vector2 position, float radius)> dangers)
     {
+        this.dangers = dangers.ToList();
         chunks = walls.OfType<DestructibleLevelWall>().Where(w => IsCuttable(w)).Select(w => (w, AreaOf(w))).ToList();
     }
+
+    /// <summary>Everything in the level that harms people who come near it.</summary>
+    public static IEnumerable<(Vector2 position, float radius)> FindDangers(Level level) =>
+        level.LevelObjectManager.GetAllObjects().Where(o => o?.Triggers != null).SelectMany(o => o.Triggers)
+            .Where(t => t.PhysicsBody != null && t.PhysicsBody.CollidesWith.HasFlag(Physics.CollisionCharacter) && t.ColliderRadius <= MaxDangerRadius && (t.StatusEffects.Any() || AttacksOf(t).Count > 0))
+            .Select(t => (t.WorldPosition, t.ColliderRadius));
+
+    private static readonly HarmonyLib.AccessTools.FieldRef<LevelTrigger, List<Attack>> AttacksOf = HarmonyLib.AccessTools.FieldRefAccess<LevelTrigger, List<Attack>>("attacks");
+
+    public bool IsDangerous(Vector2 position) => dangers.Any(d => Vector2.DistanceSquared(d.position, position) < (d.radius + DangerMargin) * (d.radius + DangerMargin));
+
+    private int CountDanger(Vector2 from, Vector2 to)
+    {
+        int count = (int)(Vector2.Distance(from, to) / Step) + 1;
+        return Enumerable.Range(0, count + 1).Count(i => IsDangerous(Vector2.Lerp(from, to, i / (float)count)));
+    }
+
+    /// <summary>Whether it's not worse to go to a point on the path in a straight line than to follow the path.</summary>
+    public bool IsSafeShortcut(Vector2 from, List<PathPoint> path, int start, int end) =>
+        dangers.Count == 0 || CountDanger(from, path[end].Position) <= Enumerable.Range(start, end - start + 1).Count(i => path[i].IsDangerous);
 
     // Only the ones that are stuck in place. The chunks that float around in open water will drift off or can be pushed.
     private static bool IsCuttable(DestructibleLevelWall w) => !w.Destroyed && w.Body.BodyType == BodyType.Static && w.MaxHealth <= MaxIceHealth && w.Cells.Count > 0;
@@ -72,10 +99,10 @@ public sealed class CaveMap
                     if (area.Contains(position) && Touches(position, Physics.CollisionLevel, f => f.Body == chunk.Body)) { ice = chunk; break; }
                 }
             }
-            cells[cell] = known = new Cell(isBlocked, ice);
+            cells[cell] = known = new Cell(isBlocked, ice, !isBlocked && IsDangerous(position));
         }
         if (known.Ice == null) { return known; }
-        if (known.Ice.Destroyed) { return new Cell(false, null); }
+        if (known.Ice.Destroyed) { return known with { Ice = null }; }
         return Uncuttable.Contains(known.Ice) ? new Cell(true, null) : known;
     }
 
@@ -150,6 +177,9 @@ public sealed class CaveMap
         public List<PathPoint> PathTo(Vector2 position) => map.Trace(CellAt(position), cameFrom);
     }
 
+    /// <summary>How far they could swim with the oxygen that it takes to swim along this path.</summary>
+    public static float EffortOf(List<PathPoint> path) => path.Zip(path.Skip(1), (a, b) => Vector2.Distance(a.Position, b.Position) * (b.IsDangerous ? DangerFactor : 1)).Sum();
+
     public static float LengthOf(List<PathPoint> path) => path.Zip(path.Skip(1), (a, b) => Vector2.Distance(a.Position, b.Position)).Sum();
 
     private List<PathPoint> Trace(Point end, Dictionary<Point, Point> cameFrom)
@@ -157,7 +187,7 @@ public sealed class CaveMap
         var path = new List<PathPoint>();
         for (Point cell = end; ; cell = cameFrom[cell])
         {
-            path.Add(new PathPoint(PositionOf(cell), Look(cell).Ice));
+            path.Add(new PathPoint(PositionOf(cell), Look(cell).Ice, Look(cell).IsDangerous));
             if (cameFrom[cell] == cell) { break; }
         }
         path.Reverse();
@@ -191,7 +221,7 @@ public sealed class CaveMap
                 // Don't cut corners.
                 if (isDiagonal && (!CanEnter(new(next.X, current.Y), sub) || !CanEnter(new(current.X, next.Y), sub))) { continue; }
                 float length = isDiagonal ? Step * 1.4142f : Step;
-                float cost = costs[current] + length * (IsNextToWall(next) ? 1 + WallPenalty : 1) + (Look(next).Ice != null ? IcePenalty : 0) + (trouble.Contains(next) ? TroublePenalty : 0);
+                float cost = costs[current] + length * ((IsNextToWall(next) ? 1 + WallPenalty : 1) + (Look(next).IsDangerous ? DangerFactor - 1 : 0)) + (Look(next).Ice != null ? IcePenalty : 0) + (trouble.Contains(next) ? TroublePenalty : 0);
                 if (cost > maxLength || (costs.TryGetValue(next, out float known) && known <= cost)) { continue; }
                 costs[next] = cost;
                 cameFrom[next] = current;

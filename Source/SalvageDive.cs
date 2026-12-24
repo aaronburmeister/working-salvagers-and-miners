@@ -84,13 +84,14 @@ public sealed class SalvageDive : Dive, IDiver
         }
 
         leftHomeTime ??= Timing.TotalTimeUnpaused;
+        CheckOxygen();
         LookForEnemies(deltaTime);
         party.Update();
         if (stage != Stage.Returning)
         {
             if (party.HomeReason != null) { StartReturning(party.HomeReason); }
             else if (Timing.TotalTimeUnpaused > leftHomeTime + MaxTimeOutside) { StartReturning("time's up"); }
-            else if (!HumanAIController.HasDivingSuit(character, MinOxygen)) { StartReturning("low on oxygen"); }
+            else if (OxygenLeft < MinOxygen) { StartReturning("low on oxygen"); }
         }
         if (!isActive) { return; }
         if (stage == Stage.SwimmingToWreck && canEnterWreck)
