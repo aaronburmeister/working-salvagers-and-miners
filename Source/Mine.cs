@@ -14,8 +14,9 @@ public sealed record Mine(Level.Cave Cave, CaveMap Map, Vector2 Spot, Vector2 Mo
 {
     private const float MaxDistanceToMouth = 15000;
     private const float MaxLength = 22000; // they have to get back too
-    private const int MaxSpotsToTry = 6;
-    private const float MinDistanceBetweenSpots = 1500;
+    private const int MaxSpotsToTry = 8;
+    private const float MinDistanceBetweenSpots = 1000;
+    private const float MinDistanceToMouth = 1000;
 
     /// <summary>Finds a cave, a place to park nearby and a wall to put the ore on.</summary>
     /// <param name="isOnTheWay">Whether they'd still go to a spot, instead of having been there already.</param>
@@ -49,33 +50,32 @@ public sealed record Mine(Level.Cave Cave, CaveMap Map, Vector2 Spot, Vector2 Mo
     private static int CountIce(Level level, Level.Cave cave) =>
         level.ExtraWalls.Count(w => w is DestructibleLevelWall && w.Cells.Any(c => cave.Area.Contains(c.Center)));
 
-    // As close to the cave as the sub fits.
+    // As close to the cave as the sub fits, without blocking the entrance.
     private static (Vector2 spot, float distance)? FindSpot(Submarine sub, Vector2? start, CaveMap map, Vector2 mouth)
     {
         Rectangle borders = sub.GetDockedBorders();
         Vector2 size = new(borders.Width, borders.Height), offset = Parking.CenterOf(borders);
         Level level = Level.Loaded;
+        SeaMap sea = SeaMap.Of(sub);
         var tried = new List<Vector2>();
-        foreach (Vector2 center in WayPoint.WayPointList
-            .Where(w => w.Submarine == null && w.Cave == null && w.Ruin == null && w.Tunnel is not { Type: Level.TunnelType.Cave })
-            .Select(w => w.WorldPosition)
-            .Where(p => Vector2.Distance(p, mouth) < MaxDistanceToMouth)
-            .OrderBy(p => Vector2.DistanceSquared(p, mouth)))
+        (Vector2 spot, float distance)? best = null;
+        foreach (Vector2 center in sea.FindRoomyPlaces(start + offset)
+            .Where(p => Vector2.Distance(p, mouth) < MaxDistanceToMouth && sea.GapTo(p, mouth) > MinDistanceToMouth)
+            .OrderBy(p => sea.GapTo(p, mouth)))
         {
-            if (tried.Any(t => Vector2.Distance(t, center) < MinDistanceBetweenSpots)) { continue; }
-            if (level.IsCloseToStart(center, Parking.MinDistFromLevelEnds) || level.IsCloseToEnd(center, Parking.MinDistFromLevelEnds) ||
+            // Something farther away can still be a shorter swim, if there's a wall in between. But not if it's this far.
+            if (tried.Count >= MaxSpotsToTry || (best != null && sea.GapTo(center, mouth) > best.Value.distance)) { break; }
+            if (tried.Any(t => Vector2.Distance(t, center) < MinDistanceBetweenSpots) ||
+                level.IsCloseToStart(center, Parking.MinDistFromLevelEnds) || level.IsCloseToEnd(center, Parking.MinDistFromLevelEnds) ||
                 !Parking.IsOpenWater(level, center, size) || Parking.OverlapsAnotherSub(sub, center, size, 600))
             {
                 continue;
             }
             tried.Add(center);
-            Vector2 spot = center - offset;
-            if ((start == null || Voyage.HasRoute(start.Value, spot)) && map.FindPath(center, mouth, maxLength: MaxDistanceToMouth) is { } path)
-            {
-                return (spot, CaveMap.LengthOf(path));
-            }
-            if (tried.Count >= MaxSpotsToTry) { break; }
+            if (map.FindPath(center, mouth, maxLength: MaxDistanceToMouth) is not { } path) { continue; }
+            float distance = CaveMap.LengthOf(path);
+            if (best == null || distance < best.Value.distance) { best = (center - offset, distance); }
         }
-        return null;
+        return best;
     }
 }

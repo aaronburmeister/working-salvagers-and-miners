@@ -87,13 +87,13 @@ public static class EncounterPositionScope
             if (canTravel && !TestSettings.AlwaysDive && Voyage.IsBehind(__instance, start, wreck.WorldPosition))
             {
                 Vector2 end = Voyage.GetJourneyEnd(__instance);
-                if (Voyage.HasRoute(start, end))
+                if (Voyage.HasRoute(sub, start, end))
                 {
                     preferredSpawnPos = start;
                     ___shouldFlipSub = end.X < start.X; // face the way they're going
                     ___patrolPositions.Clear();
                     ___patrolPositions.Add(end);
-                    Voyage.SetTravelingOn(sub, () => Loot.Stock(sub));
+                    Voyage.SetTravelingOn(sub, end, () => Loot.Stock(sub));
                     Plugin.Log("Salvagers are done with the wreck and traveling on.");
                     return;
                 }
@@ -104,7 +104,7 @@ public static class EncounterPositionScope
             bool foundSpot = Parking.TryFindSpot(sub, wreck, arrivesFromLeft, out parkingSpot);
             if (!foundSpot) { parkingSpot = preferredSpawnPos; }
 
-            if (canTravel && foundSpot && Voyage.HasRoute(start, parkingSpot))
+            if (canTravel && foundSpot && Voyage.HasRoute(sub, start, parkingSpot))
             {
                 preferredSpawnPos = start;
                 Plugin.Log($"Salvagers are on their way to a wreck, {Vector2.Distance(start, parkingSpot):0} units away.");
@@ -130,12 +130,12 @@ public static class EncounterPositionScope
         Mine mine = Mine.Find(sub, canTravel ? start : null, preferIce: TestSettings.MineInstead,
             isOnTheWay: spot => isTest || !canTravel || !Voyage.IsBehind(mission, start, spot));
         patrolPositions.Clear();
-        if (mine == null && canTravel && Voyage.HasRoute(start, end))
+        if (mine == null && canTravel && Voyage.HasRoute(sub, start, end))
         {
             spawnPos = start;
             shouldFlipSub = end.X < start.X;
             patrolPositions.Add(end);
-            Voyage.SetTravelingOn(sub, () => Vein.Stock(sub));
+            Voyage.SetTravelingOn(sub, end, () => Vein.Stock(sub));
             Plugin.Log("Miners are done with the cave and traveling on.");
             return;
         }
@@ -194,20 +194,44 @@ public static class AllowSteering
     }
 }
 
-// The autopilot only follows waypoints, so on its own it would stop at whichever one is nearest to the parking spot.
-// Once the salvagers are close and nothing is in the way, switch to the "maintain position" mode at the exact spot.
+// Steer for them, by moving the spot that the "maintain position" mode heads for. That's also how they park.
 [HarmonyPatch(typeof(Steering), nameof(Steering.SetDestinationTactical))]
-public static class ParkOnArrival
+public static class SteerForThem
 {
-    public static bool Prefix(Steering __instance, Vector2? targetPosition, Vector2? ___aiTacticalTarget)
+    public static bool Prefix(Steering __instance, Vector2? targetPosition, ref Vector2? ___aiTacticalTarget, ref bool ___navigateTactically)
     {
         // The target is omitted when the captain keeps following an earlier order.
         Vector2? target = targetPosition ?? ___aiTacticalTarget;
-        if (target == null || !Voyage.ShouldPark(__instance.ControlledSub, target.Value, out Vector2 spot)) { return true; }
+        if (target == null || !Voyage.TrySteer(__instance.ControlledSub, target.Value, out Vector2 spot)) { return true; }
 
+        // Remember the target, like the original does. The captain only mentions it now and then, and without one, the autopilot goes to the start of the level.
+        ___aiTacticalTarget = target;
+        ___navigateTactically = true;
+        __instance.LevelStartSelected = false;
+        __instance.LevelEndSelected = false;
         __instance.AutoPilot = true;
         __instance.MaintainPos = true;
         __instance.PosToMaintain = spot;
         return false;
+    }
+}
+
+// The captain only sends people to the guns when there are enemies around. At the guns, they do shoot at ice spikes, but nobody's there.
+[HarmonyPatch]
+public static class ShootSpikesInTheWay
+{
+    private const float MaxDistance = 8000;
+    private const float Importance = 60; // less than steering
+
+    public static System.Reflection.MethodBase TargetMethod() =>
+        AccessTools.DeclaredMethod(AccessTools.TypeByName("Barotrauma.ShipIssueWorkerOperateWeapons"), "CalculateImportanceSpecific");
+
+    public static void Postfix(ShipIssueWorker __instance)
+    {
+        if (__instance.TargetItem is not { Submarine: { } sub } gun || Voyage.GetSpikeInTheWay(sub) is not { } spike) { return; }
+        Vector2 target = Navigator.PointOn(spike, gun.WorldPosition);
+        if (Vector2.Distance(target, gun.WorldPosition) > MaxDistance) { return; }
+        if (__instance.TargetItemComponent is Turret turret && !turret.IsWithinAimingRadius(target)) { return; }
+        __instance.Importance = System.Math.Max(__instance.Importance, Importance);
     }
 }

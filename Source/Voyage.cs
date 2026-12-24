@@ -37,6 +37,8 @@ public static class Voyage
         // Places to pass on the way around the wreck.
         public readonly Queue<Vector2> Detour = new();
         public double DetourEndTime;
+        public Navigator Navigator;
+        public bool HasFailedToNavigate;
     }
 
     // Weak keys: entries disappear with the submarine when the level is unloaded.
@@ -49,7 +51,8 @@ public static class Voyage
         Destinations.AddOrUpdate(sub, new Destination { Spot = mine.Spot, Divers = new MiningTeam(sub, mine), JourneyEnd = journeyEnd });
 
     /// <param name="stock">Puts what they found on board.</param>
-    public static void SetTravelingOn(Submarine sub, Action stock) => Destinations.AddOrUpdate(sub, new Destination { Stock = stock });
+    public static void SetTravelingOn(Submarine sub, Vector2 journeyEnd, Action stock) =>
+        Destinations.AddOrUpdate(sub, new Destination { JourneyEnd = journeyEnd, Stock = stock });
 
     public static bool HasDestination(Submarine sub) => sub != null && Destinations.TryGetValue(sub, out _);
 
@@ -118,19 +121,51 @@ public static class Voyage
         return false;
     }
 
-    public static bool HasRoute(Vector2 from, Vector2 to)
+    /// <summary>Whether the sub can get there.</summary>
+    public static bool HasRoute(Submarine sub, Vector2 from, Vector2 to)
     {
-        var pathFinder = new PathFinder(WayPoint.WayPointList, false);
-        SteeringPath path = pathFinder.FindPath(ConvertUnits.ToSimUnits(from), ConvertUnits.ToSimUnits(to));
+        Vector2 offset = Parking.CenterOf(sub.GetDockedBorders());
+        if (SeaMap.Of(sub).FindPath(from + offset, to + offset) != null) { return true; }
+        // The autopilot may still manage.
+        SteeringPath path = new PathFinder(WayPoint.WayPointList, false).FindPath(ConvertUnits.ToSimUnits(from), ConvertUnits.ToSimUnits(to));
         return path != null && !path.Unreachable && path.Nodes.Count > 0;
     }
 
-    public static bool ShouldPark(Submarine sub, Vector2 target, out Vector2 spot)
+    /// <summary>The spike that the sub's gunners should shoot at, if any.</summary>
+    public static LevelWall GetSpikeInTheWay(Submarine sub) =>
+        sub != null && Destinations.TryGetValue(sub, out Destination destination) ? destination.Navigator?.SpikeInTheWay : null;
+
+    // The game's autopilot is afraid of ice spikes, avoids side paths, and doesn't know how big the sub is. So steer for it.
+    private static bool Navigate(Submarine sub, Destination destination, Vector2 target, out Vector2 place)
+    {
+        place = target;
+        if (destination.HasFailedToNavigate) { return false; }
+        Vector2 offset = Parking.CenterOf(sub.GetDockedBorders());
+        try
+        {
+            destination.Navigator ??= new Navigator(SeaMap.Of(sub), destination.Divers?.Name ?? "Travelers", () => Timing.TotalTime);
+            if (destination.Navigator.Update(sub.WorldPosition + offset, target + offset) is not { } center) { return false; }
+            place = center - offset;
+            return true;
+        }
+        catch (Exception e)
+        {
+            Plugin.LogError("Couldn't steer the sub, so it's up to the autopilot now", e);
+            destination.HasFailedToNavigate = true;
+            return false;
+        }
+    }
+
+    /// <summary>Where the sub should go now, on its way to a target. False if that's up to the game's autopilot.</summary>
+    public static bool TrySteer(Submarine sub, Vector2 target, out Vector2 spot)
     {
         spot = target;
         // If the target is something else, they're in a fight. Let them.
-        if (sub == null || !Destinations.TryGetValue(sub, out Destination destination) || !HasPlaceToGo(destination)) { return false; }
-        if (destination.Leaving) { return IsPassingWreck(sub, target, destination, out spot); }
+        if (sub == null || !Destinations.TryGetValue(sub, out Destination destination)) { return false; }
+        if (!HasPlaceToGo(destination) || destination.Leaving)
+        {
+            return Vector2.DistanceSquared(target, destination.JourneyEnd) <= 1 && (Navigate(sub, destination, target, out spot) || IsPassingWreck(sub, target, destination, out spot));
+        }
         if (Vector2.DistanceSquared(target, destination.Spot) > 1) { return false; }
 
         spot = destination.Spot;
@@ -147,7 +182,7 @@ public static class Voyage
         }
         if (destination.Parked) { destination.Divers.Update(distance); }
         if (destination.Divers.IsDone) { Leave(sub, destination); }
-        return destination.Parked;
+        return destination.Parked || Navigate(sub, destination, target, out spot);
     }
 
     private static bool HasPlaceToGo(Destination destination)
@@ -178,7 +213,7 @@ public static class Voyage
             foreach (Vector2 place in Parking.FindWayAround(sub, destination.Wreck, destination.JourneyEnd)) { destination.Detour.Enqueue(place); }
         }
         destination.DetourEndTime = Timing.TotalTimeUnpaused + MaxDetourTime;
-        Plugin.Log($"{destination.Divers.Name} are done, and " + (destination.Detour.Count > 0 ? "going around the wreck to travel on." : "traveling on."));
+        Plugin.Log($"{destination.Divers.Name} are done, and traveling on.");
     }
 
     // The autopilot doesn't know that there's a wreck in the way, so steer them around that first.
