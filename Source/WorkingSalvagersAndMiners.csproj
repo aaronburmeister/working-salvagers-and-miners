@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>disable</Nullable>
-    <Version>2.2.7</Version>
+    <Version>2.2.8</Version>
     <!-- The game refuses plugins without an author and a GameVersion -->
     <Company>CreLox</Company>
     <DebugType>none</DebugType>

@@ -23,6 +23,7 @@ public sealed class Cutter
     private const float MaxAimError = 0.35f;
     private const float LineWidth = 25; // where nobody should be when it's on
     private const float KeepClear = 70; // from that line, for the others
+    private const float TimeToShatter = 0.2f; // just long enough to see the beam
     private const float MaxTimeBlocked = 2; // before the one in front takes over
 
     private static readonly Identifier CutterIdentifier = "plasmacutter".ToIdentifier();
@@ -34,7 +35,7 @@ public sealed class Cutter
     private readonly HumanAIController ai;
     private readonly Func<CutTarget, bool> isCovered;
     private readonly Func<Vector2, bool> isDangerous;
-    private float timer, guardTimer, coverTimer, blockedTimer;
+    private float timer, guardTimer, coverTimer, blockedTimer, beamTimer;
     private bool hasStarted, isAllowedToCut;
 
     public CutTarget Target { get; private set; }
@@ -63,7 +64,7 @@ public sealed class Cutter
     {
         if (Target != null && AtWork.GetValueOrDefault(Target) == this) { AtWork.Remove(Target); }
         Target = null;
-        timer = guardTimer = coverTimer = blockedTimer = 0;
+        timer = guardTimer = coverTimer = blockedTimer = beamTimer = 0;
         IsOnGuard = hasStarted = false;
     }
 
@@ -162,6 +163,8 @@ public sealed class Cutter
         if (!hasStarted || blocker != null) { return; }
         character.SetInput(InputType.Shoot, hit: false, held: true);
         cutter.GetComponent<RepairTool>()?.Use(deltaTime, character);
+        beamTimer += deltaTime;
+        if (beamTimer > TimeToShatter && Target is ObstacleTarget { Obstacle: var obstacle }) { obstacle.Shatter(character, deltaTime); }
     }
 
     private Character blocker;

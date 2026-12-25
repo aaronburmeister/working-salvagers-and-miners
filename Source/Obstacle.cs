@@ -24,6 +24,8 @@ public abstract class Obstacle
     public abstract string Name { get; }
     public abstract bool Has(Body body);
     public abstract Vector2 NearestPoint(Vector2 from);
+    /// <summary>Called when a plasma cutter has been on it for a moment.</summary>
+    public virtual void Shatter(Character attacker, float deltaTime) { }
 }
 
 /// <summary>A chunk of ice that closes off a tunnel.</summary>
@@ -107,6 +109,9 @@ public sealed class Shards : Obstacle
     public override bool TakesTime => false;
     public override string Name => "some sharp crystals";
     public override bool Has(Body body) => trigger.PhysicsBody.FarseerBody == body;
+
+    // They're brittle. In the game, a single bullet also breaks them, but a plasma cutter would take a few seconds.
+    public override void Shatter(Character attacker, float deltaTime) => shards.AddDamage(shards.Health, deltaTime, attacker);
 
     public override Vector2 NearestPoint(Vector2 from)
     {
