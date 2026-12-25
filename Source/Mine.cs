@@ -5,7 +5,7 @@ using Barotrauma;
 using Barotrauma.Extensions;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>Everything miners need to know about where they're going: where to park, and the way to the ore.</summary>
 /// <param name="Mouth">Where they gather before they go in.</param>

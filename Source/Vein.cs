@@ -8,7 +8,7 @@ using Barotrauma.Items.Components;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>
 /// A few extra pieces of ore on a cave wall, on top of what the game puts there. The miners only ever take these.

@@ -5,7 +5,7 @@ using Barotrauma.Plugins;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 public sealed class Plugin : IBarotraumaPlugin
 {
@@ -31,12 +31,12 @@ public sealed class Plugin : IBarotraumaPlugin
                 TestSettings.MineInstead = !TestSettings.MineInstead;
                 Log(TestSettings.MineInstead ? "Salvagers will go mining in a cave. Reload the level to see it." : "Salvagers will go to wrecks again.");
             });
-        DebugConsole.NewMessage("Salvagers Find Wrecks: loaded.");
+        DebugConsole.NewMessage("Working Salvagers and Miners: loaded.");
     }
 
-    internal static void Log(string message) => DebugConsole.NewMessage("[Salvagers Find Wrecks] " + message);
+    internal static void Log(string message) => DebugConsole.NewMessage("[Working Salvagers and Miners] " + message);
 
-    internal static void LogError(string message, System.Exception e) => DebugConsole.NewMessage($"[Salvagers Find Wrecks] {message}: {e}", Color.Red);
+    internal static void LogError(string message, System.Exception e) => DebugConsole.NewMessage($"[Working Salvagers and Miners] {message}: {e}", Color.Red);
 
     public void OnContentLoaded() { }
 

@@ -7,7 +7,7 @@ using Barotrauma.Items.Components;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>
 /// One round trip: leave the sub, swim to the wreck, look around in there with the others, and swim home.
@@ -56,7 +56,7 @@ public sealed class SalvageDive : Dive, IDiver
 
     public override bool IsTakingPart => !Finished && stage is not (Stage.Returning or Stage.Unloading) && !character.Removed && !character.IsDead && !character.IsIncapacitated;
     public bool IsAtEntrance => atEntrance;
-    public bool IsInWreck => character.Submarine == wreck;
+    public bool IsInWreck => character.Submarine == wreck || (character.Submarine == null && IsInTornDeck(wreck));
     public Hull CurrentRoom => character.CurrentHull;
     public bool IsCollecting => collecting != null;
     public override bool IsHome => Finished || stage == Stage.Unloading;
@@ -100,7 +100,7 @@ public sealed class SalvageDive : Dive, IDiver
             else if (room != null && character.CurrentHull == room) { ArriveInRoom(); return; }
         }
         if (isSwimming || (goTo != null && !isPushingOff) || goHome != null) { CheckProgress(deltaTime); }
-        if (goTo != null && atEntrance && character.Submarine == null) { UsePathfindingOutside(); }
+        if (goTo != null && character.Submarine == null && (atEntrance || IsInWreck)) { UsePathfindingOutside(); }
     }
 
     protected override void ResetProgress()
@@ -113,7 +113,7 @@ public sealed class SalvageDive : Dive, IDiver
     private void CheckProgress(float deltaTime)
     {
         // Getting out of a sub or wreck has its own time limit.
-        if (stage is Stage.Leaving || (stage == Stage.Returning && character.Submarine == wreck)) { return; }
+        if (stage is Stage.Leaving || (stage == Stage.Returning && IsInWreck)) { return; }
         swimTimer += deltaTime;
         stuckTimer += deltaTime;
         bool isStuck = false;
@@ -203,7 +203,7 @@ public sealed class SalvageDive : Dive, IDiver
             return;
         }
         if (party.RoomFor(this) == null) { return; } // everyone's about to go home
-        if (character.Submarine != wreck)
+        if (!IsInWreck)
         {
             WayPoint entrance = party.Entrance.Outside;
             if (usedEntrance != entrance) { atEntrance = false; }
@@ -249,7 +249,7 @@ public sealed class SalvageDive : Dive, IDiver
         if (cutter.Door != null && Vector2.Distance(character.WorldPosition, cutter.Door.Item.WorldPosition) > MaxDistanceFromEntrance) { cutter.Stop(); }
         if (cutter.Door == null)
         {
-            bool isOutside = character.Submarine != wreck;
+            bool isOutside = !IsInWreck;
             if (isOutside && Vector2.Distance(character.WorldPosition, usedEntrance.WorldPosition) > MaxDistanceFromEntrance)
             {
                 atEntrance = false;
@@ -267,7 +267,8 @@ public sealed class SalvageDive : Dive, IDiver
                     AllowGoingOutside = true,
                     DialogueIdentifier = AIObjectiveGoTo.DialogCannotReachOutside,
                     ExtraNodeFilter = node => node.Waypoint.Submarine == wreck,
-                    requiredCondition = () => way.InFront.CurrentHull == null || character.CurrentHull == way.InFront.CurrentHull
+                    requiredCondition = () => TornDeck.Contains(way.InFront) ? IsInTornDeck(wreck)
+                        : way.InFront.CurrentHull == null || character.CurrentHull == way.InFront.CurrentHull
                 },
                 onCompleted: () => RemoveSubObjective(ref goTo),
                 onAbandon: () => GiveUpOnTarget("no path to the door"));
@@ -328,7 +329,7 @@ public sealed class SalvageDive : Dive, IDiver
         RemoveSubObjective(ref goTo);
         ResetProgress();
         if (!canEnterWreck || party.Entrance == null) { StartReturning("couldn't get to the wreck"); return; }
-        bool isInside = character.Submarine == wreck;
+        bool isInside = IsInWreck;
         bool isRoom = (isInside || wasAtEntrance) && failedRoom != null;
         Vector2 position = isRoom ? failedRoom.WorldPosition : party.Entrance.Outside.WorldPosition;
         Log($"couldn't get to {(isRoom ? $"room {failedRoom.DisplayName?.Value}" : "the entrance")} ({reason}). They're {(isInside ? "inside" : "outside")} the wreck, "
@@ -461,7 +462,7 @@ public sealed class SalvageDive : Dive, IDiver
             stage = Stage.Unloading;
             return;
         }
-        if (character.Submarine == wreck)
+        if (IsInWreck)
         {
             Leave(wreck, usedEntrance, deltaTime, onFailed: () =>
             {

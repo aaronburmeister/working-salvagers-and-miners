@@ -3,7 +3,7 @@ using Barotrauma;
 using Barotrauma.Items.Components;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>Something that can be cut with a plasma cutter.</summary>
 public abstract record CutTarget

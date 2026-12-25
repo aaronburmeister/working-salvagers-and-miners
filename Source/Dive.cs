@@ -7,7 +7,7 @@ using Barotrauma.Items.Components;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>
 /// What every trip into the water has in common: getting out of the sub, watching out for each other, and storing what they found.
@@ -168,7 +168,7 @@ public abstract class Dive : AIObjectiveExploreOutside
         }
         if (exits == null)
         {
-            if (character.CurrentHull == null) { SteeringManager.Reset(); return; } // in a doorway, so it's not clear where they are
+            if (character.CurrentHull == null && !IsInTornDeck(sub)) { SteeringManager.Reset(); return; } // in a doorway, so it's not clear where they are
             exits = Routes.FindExits(sub, character, preferredExit);
         }
         if (exits.Count == 0)
@@ -193,7 +193,8 @@ public abstract class Dive : AIObjectiveExploreOutside
     // So as soon as they're through the door, stop following the path and swim straight on.
     protected void CheckPushOff(float deltaTime)
     {
-        bool isLeaving = SubToLeave != null && character.Submarine == SubToLeave;
+        bool isInTornDeck = SubToLeave != null && IsInTornDeck(SubToLeave);
+        bool isLeaving = SubToLeave != null && (character.Submarine == SubToLeave || isInTornDeck);
         if (!isLeaving)
         {
             // They got away faster than expected. Without this, they'd keep trying to touch the waypoint.
@@ -203,7 +204,7 @@ public abstract class Dive : AIObjectiveExploreOutside
         if (exits == null || exits.Count == 0) { return; }
         if (HumanAIController.HasDivingSuit(character, 1)) { exitTimer += deltaTime; }
 
-        bool isOutside = Hull.FindHull(character.WorldPosition) == null &&
+        bool isOutside = Hull.FindHull(character.WorldPosition) == null && !isInTornDeck &&
             Vector2.Distance(character.WorldPosition, exits[0].Outside.WorldPosition) < MaxPushOffDistance;
         outsideHullTimer = isOutside ? outsideHullTimer + deltaTime : 0;
         if (!isOutside) { isPushingOff = false; }
@@ -220,6 +221,9 @@ public abstract class Dive : AIObjectiveExploreOutside
         }
         else if (exitTimer > MaxTimePerExit) { TryNextExit("it took too long"); }
     }
+
+    /// <summary>Whether they're in a part of the wreck that the game doesn't count as a room.</summary>
+    protected bool IsInTornDeck(Submarine wreck) => Hull.FindHull(character.WorldPosition) == null && TornDeck.IsIn(wreck, character.WorldPosition);
 
     private void TryNextExit(string reason)
     {

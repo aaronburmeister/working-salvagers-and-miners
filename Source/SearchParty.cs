@@ -5,7 +5,7 @@ using Barotrauma;
 using Barotrauma.Extensions;
 using Barotrauma.Items.Components;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>What the others in the party need to know about a diver.</summary>
 public interface IDiver

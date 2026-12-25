@@ -4,7 +4,7 @@ using System.Linq;
 using Barotrauma;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>Follows the way through a cave, step by step.</summary>
 public sealed class CaveSwimmer

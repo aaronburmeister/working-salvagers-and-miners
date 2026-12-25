@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Barotrauma;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>
 /// The plan that a group of miners shares. They go in together, and take turns: one cuts a piece of ore loose and picks it up, while the others stand guard.

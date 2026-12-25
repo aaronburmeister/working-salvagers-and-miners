@@ -4,7 +4,7 @@ using System.Linq;
 using Barotrauma;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>One round trip: leave the sub, swim into a cave with the others, cut some ore loose, and bring it home.</summary>
 public sealed class MiningDive : Dive

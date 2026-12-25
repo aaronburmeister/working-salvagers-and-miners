@@ -5,7 +5,7 @@ using Barotrauma.Extensions;
 using Barotrauma.Items.Components;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>
 /// Extra items in the wreck, on top of what the game puts there. The divers only ever take these, so there's no less for the player to find.
@@ -60,7 +60,8 @@ public sealed class Loot
 
     public void Place()
     {
-        var cabinets = FindCabinets(wreck);
+        // They only search rooms.
+        var cabinets = FindCabinets(wreck).Where(c => c.CurrentHull != null).ToList();
         var floors = WayPoint.WayPointList.Where(w => w.Submarine == wreck && w.CurrentHull != null && w.ConnectedGap == null && w.Ladders == null).ToList();
         int amount = Rand.Range(MinAmount, MaxAmount + 1), inCabinets = 0, placed = 0;
         for (int i = 0; i < amount; i++)

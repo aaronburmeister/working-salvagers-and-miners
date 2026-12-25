@@ -7,7 +7,7 @@ using FarseerPhysics.Dynamics;
 using Microsoft.Xna.Framework;
 using Voronoi2;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>A place on the way, and the ice or crystals that have to be cut to get there, if any.</summary>
 public readonly record struct PathPoint(Vector2 Position, Obstacle Obstacle, bool IsDangerous = false);

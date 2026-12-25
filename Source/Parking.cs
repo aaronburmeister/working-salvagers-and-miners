@@ -5,7 +5,7 @@ using Barotrauma;
 using FarseerPhysics;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>Finds a spot in open water next to a wreck. All positions are world positions (Y is up).</summary>
 public static class Parking

@@ -5,7 +5,7 @@ using Barotrauma;
 using Barotrauma.Items.Components;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>An opening in a wreck: the waypoint in open water in front of it, and the rooms behind it, nearest first.</summary>
 public sealed record Entrance(WayPoint Outside, List<Hull> Rooms, int OpenDirections);
@@ -28,14 +28,14 @@ public static class Routes
     /// </summary>
     public static List<Exit> FindExits(Submarine sub, Character character, WayPoint preferred = null)
     {
-        var start = WayPoint.WayPointList.Where(w => w.Submarine == sub && w.CurrentHull != null && w.CurrentHull == character.CurrentHull);
+        var start = StartingPoints(sub, character);
         var cameFrom = FindReachable(start, sub, character, canCut: false);
         return cameFrom.Keys.Where(IsInOpenWater)
             .OrderByDescending(w => w == preferred)
-            .ThenByDescending(w => PathTo(w, cameFrom).First(p => p.CurrentHull != null).CurrentHull.IsAirlock)
+            .ThenByDescending(w => PathTo(w, cameFrom).FirstOrDefault(p => p.CurrentHull != null)?.CurrentHull.IsAirlock ?? false)
             // Doors before hatches, because those are above a ladder.
             .ThenByDescending(w => PathTo(w, cameFrom).FirstOrDefault(p => p.ConnectedGap != null)?.ConnectedGap.IsHorizontal ?? false)
-            .Select(w => new Exit(w, DirectionOf(w, PathTo(w, cameFrom).FirstOrDefault(p => p.ConnectedGap != null))))
+            .Select(w => new Exit(w, DirectionOf(w, PathTo(w, cameFrom).FirstOrDefault(p => p.ConnectedGap != null || TornDeck.Contains(p)))))
             .ToList();
     }
 
@@ -43,7 +43,7 @@ public static class Routes
     private static Vector2 DirectionOf(WayPoint outside, WayPoint doorway)
     {
         Vector2 direction = outside.WorldPosition - (doorway ?? (ISpatialEntity)outside.Submarine).WorldPosition;
-        if (doorway == null) { return Vector2.Normalize(direction); }
+        if (doorway?.ConnectedGap == null) { return Vector2.Normalize(direction); }
         return doorway.ConnectedGap.IsHorizontal ? new Vector2(MathF.Sign(direction.X), 0) : new Vector2(0, MathF.Sign(direction.Y));
     }
 
@@ -57,7 +57,7 @@ public static class Routes
         var entrances = new List<Entrance>();
         foreach (WayPoint outside in OutsideOf(wreck).Where(IsInOpenWater))
         {
-            var doorways = LinksOf(outside).Where(w => w.CurrentHull != null || (w.ConnectedGap != null && IsOutside(w)))
+            var doorways = LinksOf(outside).Where(w => w.CurrentHull != null || (w.ConnectedGap != null && IsOutside(w)) || TornDeck.Contains(w))
                 .Where(w => w.Submarine == wreck && w.IsTraversable && CanPass(w, character, canCut)).ToList();
             var rooms = FindReachable(doorways, wreck, character, canCut).Keys.Select(w => w.CurrentHull).Where(h => h != null).Distinct().ToList();
             if (rooms.Count > 0) { entrances.Add(new Entrance(outside, rooms, CountOpenDirections(outside.WorldPosition))); }
@@ -96,7 +96,10 @@ public static class Routes
     private static bool IsOutside(WayPoint w) => w.CurrentHull == null && w.ConnectedGap is not { IsRoomToRoom: true };
 
     // Waypoints in doorways aren't in any room either, but a bot standing inside, in front of the closed door, is already close enough to them.
-    public static bool IsInOpenWater(WayPoint w) => w.CurrentHull == null && w.ConnectedGap == null && FindUnlinkedGap(w) == null;
+    public static bool IsInOpenWater(WayPoint w) => HasNoRoom(w) && !TornDeck.Contains(w);
+
+    /// <summary>Whether it's not in a room or doorway, so to the game, it's outside.</summary>
+    public static bool HasNoRoom(WayPoint w) => w.CurrentHull == null && w.ConnectedGap == null && FindUnlinkedGap(w) == null;
 
     // Some wrecks have waypoints in the middle of a hatch that aren't connected to it.
     private static Gap FindUnlinkedGap(WayPoint w) => w.ConnectedGap != null ? null :
@@ -125,9 +128,11 @@ public static class Routes
     /// </summary>
     public static Way FindWay(Submarine wreck, Hull room, Character character, WayPoint outside, bool canCut)
     {
-        var inWreck = WayPoint.WayPointList.Where(w => w.Submarine == wreck);
-        var start = outside != null ? new List<WayPoint> { outside } : inWreck.Where(w => w.CurrentHull != null && w.CurrentHull == character.CurrentHull).ToList();
-        if (start.Count == 0) { start.Add(inWreck.MinBy(w => Vector2.DistanceSquared(w.WorldPosition, character.WorldPosition))); }
+        var start = outside != null ? new List<WayPoint> { outside } : StartingPoints(wreck, character);
+        if (start.Count == 0)
+        {
+            start.Add(WayPoint.WayPointList.Where(w => w.Submarine == wreck).MinBy(w => Vector2.DistanceSquared(w.WorldPosition, character.WorldPosition)));
+        }
         var cameFrom = FindReachable(start, wreck, character, canCut);
         WayPoint end = cameFrom.Keys.FirstOrDefault(w => w.CurrentHull == room);
         if (end == null) { return null; }
@@ -137,6 +142,14 @@ public static class Routes
             if (FindDoor(path[i]) is { } door && IsShut(path[i], door, character)) { return new Way(door, path[Math.Max(i - 1, 0)]); }
         }
         return new Way(null, end);
+    }
+
+    // The waypoints in the room where the character is.
+    private static List<WayPoint> StartingPoints(Submarine sub, Character character)
+    {
+        // The game can take a while to notice that someone's left a room, so check for this first.
+        if (TornDeck.IsIn(sub, character.WorldPosition)) { return new List<WayPoint> { TornDeck.FindNearest(sub, character.WorldPosition) }; }
+        return WayPoint.WayPointList.Where(w => w.Submarine == sub && w.CurrentHull != null && w.CurrentHull == character.CurrentHull).ToList();
     }
 
     // Goes backwards, from the given waypoint to where the search started.

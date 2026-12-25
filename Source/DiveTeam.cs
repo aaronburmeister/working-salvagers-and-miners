@@ -5,12 +5,12 @@ using Barotrauma.Networking;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>Sends the divers out when the sub has parked, and lets them get on with other things when they're back.</summary>
 public abstract class DiveTeam
 {
-    // Set in NPCs.xml in the "Working Salvagers and Miners" mod.
+    // Set in NPCs.xml.
     private const string DiverIdentifierPrefix = "salvagediver";
     private const float DelayAfterParking = 5;
     private const float MaxParkingError = 300;
@@ -68,7 +68,8 @@ public abstract class DiveTeam
         if (doneTime == 0) { doneTime = now + DelayBeforeLeaving; }
         if (now < doneTime) { return; }
         IsDone = true;
-        if (all.Count > 0 && all.All(d => d.diver.Removed || d.diver.IsDead)) { ReportLoss(); }
+        // Someone who dies after getting back wasn't lost out there.
+        if (all.Count > 0 && all.All(d => d.dive.IsLost && !d.dive.IsHome)) { ReportLoss(); }
     }
 
     // Let the player know, because it's a hint about what's waiting in that wreck.

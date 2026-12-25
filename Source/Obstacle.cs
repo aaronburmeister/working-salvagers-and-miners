@@ -6,7 +6,7 @@ using FarseerPhysics.Dynamics;
 using Microsoft.Xna.Framework;
 using Voronoi2;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>Something in a cave that can be cut out of the way.</summary>
 public abstract class Obstacle

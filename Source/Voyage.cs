@@ -6,7 +6,7 @@ using Barotrauma;
 using FarseerPhysics;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>Where the salvagers start, and when they switch from traveling to parking.</summary>
 public static class Voyage

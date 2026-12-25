@@ -4,7 +4,7 @@ using System.Linq;
 using Barotrauma;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>
 /// Steers a sub along a route on its <see cref="SeaMap"/>, by telling the helm to go to a point a bit further ahead all the time.

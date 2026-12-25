@@ -7,7 +7,7 @@ using Barotrauma.Items.Components;
 using FarseerPhysics;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 public enum CutResult { Cutting, WaitingForCover, Guarding, Done, Failed }
 

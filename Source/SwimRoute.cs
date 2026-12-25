@@ -4,7 +4,7 @@ using Barotrauma;
 using FarseerPhysics;
 using Microsoft.Xna.Framework;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>
 /// Finds the way through open water to a waypoint outside a sub or wreck. The game's bots swim straight at their target there,

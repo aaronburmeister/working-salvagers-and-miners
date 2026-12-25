@@ -9,7 +9,7 @@ using HarmonyLib;
 using Microsoft.Xna.Framework;
 using Voronoi2;
 
-namespace SalvagersFindWrecks;
+namespace WorkingSalvagersAndMiners;
 
 /// <summary>A place on the way. IsBlocked: there's an ice spike or somebody else's sub there, so they have to wait or shoot first.</summary>
 public readonly record struct SeaPoint(Vector2 Position, bool IsBlocked);
