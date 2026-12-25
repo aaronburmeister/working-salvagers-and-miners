@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using Barotrauma;
-using Barotrauma.Networking;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
@@ -11,7 +10,7 @@ namespace WorkingSalvagersAndMiners;
 public abstract class DiveTeam
 {
     // Set in NPCs.xml.
-    private const string DiverIdentifierPrefix = "salvagediver";
+    private const string DiverIdentifierPrefix = "salvagediver", GuardIdentifierPrefix = "salvageguard";
     private const float DelayAfterParking = 5;
     private const float MaxParkingError = 300;
     private const float MaxDriftSpeed = 0.25f;
@@ -38,6 +37,8 @@ public abstract class DiveTeam
     /// <summary>Where they're going, such as "the wreck".</summary>
     public abstract string Place { get; }
     protected abstract string LossMessage { get; }
+    /// <summary>How deep they have to go.</summary>
+    protected abstract float LowestPoint { get; }
 
     protected abstract IEnumerable<Dive> CreateDives(List<Character> divers);
 
@@ -49,14 +50,22 @@ public abstract class DiveTeam
     {
         if (hasPrepared) { return; }
         hasPrepared = true;
-        if (!FindDivers().Any()) { return; }
+        int count = FindDivers().Count();
+        if (count == 0) { return; }
+        try { canTakePressure = Suits.Provide(sub, count, System.Math.Min(LowestPoint, sub.WorldPosition.Y)); }
+        catch (System.Exception e) { Plugin.LogError("Couldn't check the diving suits", e); }
         try { PlaceLoot(); }
         catch (System.Exception e) { Plugin.LogError("Couldn't place the extra salvage", e); }
     }
 
+    private bool canTakePressure = true;
+
+    // The ones who do the work first.
     private IEnumerable<Character> FindDivers() => Character.CharacterList.Where(c =>
         c.Submarine == sub && !c.IsDead && c.AIController is HumanAIController &&
-        c.HumanPrefab != null && c.HumanPrefab.Identifier.StartsWith(DiverIdentifierPrefix));
+        c.HumanPrefab != null && (c.HumanPrefab.Identifier.StartsWith(DiverIdentifierPrefix) || IsGuard(c))).OrderBy(IsGuard);
+
+    public static bool IsGuard(Character character) => character.HumanPrefab?.Identifier.StartsWith(GuardIdentifierPrefix) ?? false;
 
     private void CheckIfDone()
     {
@@ -78,8 +87,7 @@ public abstract class DiveTeam
         Character speaker = Character.CharacterList.Where(c => c.Submarine == sub && !c.IsDead && !c.IsIncapacitated && c.IsHuman)
             .OrderByDescending(c => c.HasJob("captain")).FirstOrDefault();
         if (speaker == null) { return; }
-        GameMain.GameSession?.CrewManager?.AddSinglePlayerChatMessage(speaker.Name,
-            LossMessage, ChatMessageType.Radio, speaker);
+        Multiplayer.Broadcast(speaker, LossMessage);
         Plugin.Log("All divers are lost.");
     }
 
@@ -114,7 +122,10 @@ public abstract class DiveTeam
     {
         sentTime = Timing.TotalTimeUnpaused;
         var divers = FindDivers().Where(c => !c.IsIncapacitated).ToList();
-        if (divers.Count == 0) { Plugin.Log("There are no divers on board."); return; }
+        if (divers.All(IsGuard)) { Plugin.Log("There are no divers on board."); return; }
+        if (!canTakePressure) { Plugin.Log("It's too deep there for any diving suit, so nobody's going out."); return; }
+        int guards = divers.Count(IsGuard);
+        if (guards > 0) { Plugin.Log($"{guards} armed {(guards == 1 ? "guard is" : "guards are")} coming along."); }
 
         foreach (Dive dive in CreateDives(divers))
         {
@@ -150,6 +161,7 @@ public sealed class SalvageTeam : DiveTeam
     }
 
     protected override void PlaceLoot() => loot.Place();
+    protected override float LowestPoint => wreck.WorldPosition.Y + wreck.Borders.Y - wreck.Borders.Height;
 
     protected override IEnumerable<Dive> CreateDives(List<Character> divers)
     {
@@ -173,6 +185,9 @@ public sealed class MiningTeam : DiveTeam
     protected override string LossMessage => "To anyone listening: we've lost our divers in that cave. The ore isn't worth it. We're leaving.";
 
     public MiningTeam(Submarine sub, Mine mine) : base(sub) => this.mine = mine;
+
+    protected override void PlaceLoot() => mine.Vein.Spawn();
+    protected override float LowestPoint => mine.Bottom;
 
     protected override IEnumerable<Dive> CreateDives(List<Character> divers)
     {

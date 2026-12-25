@@ -39,7 +39,7 @@ public sealed class MiningDive : Dive
         this.mine = mine;
         this.party = party;
         minOxygen = Math.Max(10 + mine.Effort / 100 * OxygenPerMeter, MinOxygen);
-        cutter = new Cutter(character, isCovered: target => party.IsCovered(this, target), isDangerous: mine.Map.IsDangerous);
+        cutter = new Cutter(character, isCovered: target => party.IsCovered(this, target), isDangerous: p => !mine.Map.IsSafe(p));
         swimmer = new CaveSwimmer(mine.Map, home);
         party.Join(this);
     }
@@ -50,6 +50,7 @@ public sealed class MiningDive : Dive
     public bool IsCollecting => collecting != null;
     /// <summary>What they're ready to protect somebody else at, while they're cutting it.</summary>
     public CutTarget GuardedTarget => cutter.IsOnGuard ? cutter.Target : null;
+    private CutTarget CurrentTarget => cutter.Target;
 
     protected override Submarine SubToLeave => stage == Stage.Leaving ? home : null;
     protected override IEnumerable<Dive> OtherDives => party.OthersThan(this);
@@ -89,6 +90,7 @@ public sealed class MiningDive : Dive
         if (party.HomeReason != null) { StartReturning(party.HomeReason); }
         else if (Timing.TotalTimeUnpaused > leftHomeTime + MaxTimeOutside) { StartReturning("time's up"); }
         else if (OxygenLeft < minOxygen) { StartReturning("low on oxygen"); }
+        else if (IsBadlyHurt) { StartReturning("badly hurt"); }
     }
 
     protected override void Continue(float deltaTime)
@@ -107,6 +109,7 @@ public sealed class MiningDive : Dive
                 if (TryLeaveHome(deltaTime)) { cutter.HoldWeapon(); stage = HasReachedMouth ? Stage.SwimmingToOre : Stage.SwimmingToMouth; }
                 break;
             case Stage.SwimmingToMouth: SwimToMouth(deltaTime); break;
+            case Stage.SwimmingToOre when IsGuard: Escort(deltaTime); break;
             case Stage.SwimmingToOre: SwimToOre(deltaTime); break;
             case Stage.Mining: DoMining(deltaTime); break;
             case Stage.Returning: Return(deltaTime); break;
@@ -148,7 +151,7 @@ public sealed class MiningDive : Dive
 
     private void Clear(ObstacleTarget target, float deltaTime)
     {
-        CutResult result = Cut(target, deltaTime, mayCut: true, $"is cutting through {target.Obstacle.Name}.");
+        CutResult result = Cut(target, deltaTime, mayCut: !IsGuard, $"is cutting through {target.Obstacle.Name}.");
         if (result is CutResult.Done or CutResult.Failed) { swimmer.Reset(); }
         if (result == CutResult.Failed)
         {
@@ -219,6 +222,35 @@ public sealed class MiningDive : Dive
         stage = Stage.Mining;
     }
 
+    private const float EscortDistance = 250; // from the miner that they're protecting
+
+    // Guards stay close to a miner, wherever that one goes.
+    private void Escort(float deltaTime)
+    {
+        if (party.WardOf(this) is not { } ward) { StartReturning("nobody's left to protect"); return; }
+        Vector2 position = ward.character.WorldPosition;
+        if (ward.CurrentTarget is { IsDone: false } target && IsCloseTo(target.Position, MaxDistanceFromObstacle) && SwimRoute.IsClear(character.WorldPosition, position))
+        {
+            swimmer.Reset();
+            Cut(target, deltaTime, mayCut: false, "");
+            return;
+        }
+        if (cutter.Target != null)
+        {
+            StopWorking();
+            cutter.HoldWeapon();
+        }
+        ResetProgress();
+        if (IsCloseTo(position, EscortDistance) && Parking.HasClearPath(character.WorldPosition, position))
+        {
+            swimmer.Reset();
+            Steer(Vector2.Zero);
+            return;
+        }
+        // If there's no way there, the miner may have squeezed through somewhere. Wait for them to come back.
+        if (!Swim(position, deltaTime, p => Vector2.Distance(p, position) < EscortDistance * 0.8f && Parking.HasClearPath(p, position))) { swimmer.Reset(); Steer(Vector2.Zero); }
+    }
+
     private bool wasAtVein;
 
     private void DoMining(float deltaTime)
@@ -273,7 +305,7 @@ public sealed class MiningDive : Dive
         if (toOre.Length() > ReachDistance)
         {
             // It sinks, so it can end up behind a corner, or in a corner where nobody fits.
-            if (Parking.HasClearPath(character.WorldPosition, collecting.WorldPosition)) { Steer(toOre); }
+            if (Parking.HasClearPath(character.WorldPosition, collecting.WorldPosition) && mine.Map.IsSafeWay(character.WorldPosition, collecting.WorldPosition)) { Steer(toOre); }
             else if (!Swim(collecting.WorldPosition, deltaTime, p => Vector2.Distance(p, collecting.WorldPosition) < ReachDistance)) { collectTimer = MaxTimePerPiece; }
             return true;
         }
@@ -301,7 +333,7 @@ public sealed class MiningDive : Dive
         {
             lookAroundTimer = Rand.Range(3f, 6f);
             Vector2 spot = mine.Vein.Front + Rand.Vector(Rand.Range(50f, 250f));
-            lookAroundSpot = SwimRoute.IsClear(character.WorldPosition, spot) && !mine.Map.IsDangerous(spot) ? spot : mine.Vein.Front;
+            lookAroundSpot = SwimRoute.IsClear(character.WorldPosition, spot) && mine.Map.IsSafe(spot) && mine.Map.IsSafeWay(character.WorldPosition, spot) ? spot : mine.Vein.Front;
         }
         Vector2 toSpot = lookAroundSpot - character.WorldPosition;
         SteeringManager.Reset();

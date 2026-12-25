@@ -12,27 +12,51 @@ public sealed class Plugin : IBarotraumaPlugin
     private static readonly IDebugConsole DebugConsole = PluginServiceProvider.GetService<IDebugConsole>();
     private static readonly IHarmonyProvider HarmonyProvider = PluginServiceProvider.GetService<IHarmonyProvider>();
 
-    private const string AlwaysDiveCommand = "salvagersalwaysdive", MineCommand = "salvagersmine";
+    private const string AlwaysDiveCommand = "salvagersalwaysdive", MineCommand = "salvagersmine", GuardsCommand = "salvagersguards";
 
     public void Init()
     {
         HarmonyProvider.PatchAll();
-        DebugConsole.RegisterCommand(AlwaysDiveCommand,
+        Register(AlwaysDiveCommand,
             AlwaysDiveCommand + ": Toggles whether salvagers go to the wreck even if it's behind them. Affects the next level you load.",
-            CommandFlags.DoNotRelayToServer, _ =>
+            _ =>
             {
                 TestSettings.AlwaysDive = !TestSettings.AlwaysDive;
                 Log(TestSettings.AlwaysDive ? "Salvagers will always go to the wreck. Reload the level to see it." : "Salvagers will skip wrecks that are behind them.");
             });
-        DebugConsole.RegisterCommand(MineCommand,
+        Register(MineCommand,
             MineCommand + ": Toggles whether salvagers go mining in a cave instead, behind some ice if possible. Affects the next level you load.",
-            CommandFlags.DoNotRelayToServer, _ =>
+            _ =>
             {
                 TestSettings.MineInstead = !TestSettings.MineInstead;
                 Log(TestSettings.MineInstead ? "Salvagers will go mining in a cave. Reload the level to see it." : "Salvagers will go to wrecks again.");
             });
+        Register(GuardsCommand,
+            GuardsCommand + " [1/2/3/off]: Sends the guards of a deeper biome along: 1 = Europan Ridge, 2 = Aphotic Plateau and The Great Sea, 3 = Hydrothermal Wastes. Affects the next level you load.",
+            args =>
+            {
+                string choice = args.Length > 0 ? args[0].ToLowerInvariant() : TestSettings.GuardDifficulty == null ? "1" : "off";
+                (float? difficulty, string message) = choice switch
+                {
+                    "1" => (15f, "One guard with an SMG will come along. Reload the level to see it."),
+                    "2" => (35f, "One guard with an assault rifle or shotgun will come along. Reload the level to see it."),
+                    "3" => (65f, "Two guards with assault rifles or shotguns will come along. Reload the level to see it."),
+                    "off" => ((float?)null, "Guards depend on the biome again."),
+                    _ => (TestSettings.GuardDifficulty, "Use 1, 2, 3 or off.")
+                };
+                TestSettings.GuardDifficulty = difficulty;
+                Log(message);
+            }, () => new[] { new[] { "1", "2", "3", "off" } });
         DebugConsole.NewMessage("Working Salvagers and Miners: loaded.");
     }
+
+    private static void Register(string command, string help, System.Action<string[]> execute, System.Func<string[][]> getValidArgs = null) =>
+#if SERVER
+        // Clients who are allowed to can use it too.
+        DebugConsole.RegisterCommand(command, help, CommandFlags.None, args => execute(args), (_, _, args) => execute(args), getValidArgs);
+#else
+        DebugConsole.RegisterCommand(command, help, CommandFlags.None, args => execute(args), getValidArgs);
+#endif
 
     internal static void Log(string message) => DebugConsole.NewMessage("[Working Salvagers and Miners] " + message);
 
@@ -45,6 +69,7 @@ public sealed class Plugin : IBarotraumaPlugin
     {
         DebugConsole.DeregisterCommand(AlwaysDiveCommand);
         DebugConsole.DeregisterCommand(MineCommand);
+        DebugConsole.DeregisterCommand(GuardsCommand);
     }
 }
 
@@ -52,6 +77,8 @@ public static class TestSettings
 {
     public static bool AlwaysDive;
     public static bool MineInstead;
+    /// <summary>The difficulty of the biome to take the guards from, or null to use the one they're in.</summary>
+    public static float? GuardDifficulty;
 }
 
 // Remembers when the game is choosing where an NPC encounter sub should spawn.
@@ -67,8 +94,17 @@ public static class EncounterPositionScope
     // (or onward, if they have already passed it).
     public static void Postfix(SubmarineEncounterMission __instance, List<Vector2> ___patrolPositions, ref bool ___shouldFlipSub, ref Vector2 preferredSpawnPos)
     {
+        // The server decides where they start. The clients will see the sub move there.
+        if (__instance.MissionSub == null || Multiplayer.IsClient) { return; }
+        bool isFlippedOnClients = ___shouldFlipSub;
+        PlanVoyage(__instance, ___patrolPositions, ref ___shouldFlipSub, ref preferredSpawnPos);
+        // Clients work this out by themselves, and the sub has to be the same way around for everyone.
+        if (Multiplayer.IsServer) { ___shouldFlipSub = isFlippedOnClients; }
+    }
+
+    private static void PlanVoyage(SubmarineEncounterMission __instance, List<Vector2> ___patrolPositions, ref bool ___shouldFlipSub, ref Vector2 preferredSpawnPos)
+    {
         Submarine sub = __instance.MissionSub;
-        if (sub == null) { return; }
         if (__instance.EncounterType == EncounterType.Cave || (__instance.EncounterType == EncounterType.Wreck && TestSettings.MineInstead))
         {
             try { GoMining(__instance, sub, ___patrolPositions, ref ___shouldFlipSub, ref preferredSpawnPos); }

@@ -10,7 +10,8 @@ using Voronoi2;
 namespace WorkingSalvagersAndMiners;
 
 /// <summary>A place on the way, and the ice or crystals that have to be cut to get there, if any.</summary>
-public readonly record struct PathPoint(Vector2 Position, Obstacle Obstacle, bool IsDangerous = false);
+/// <param name="IsTouching">False if they'd only get too close to it.</param>
+public readonly record struct PathPoint(Vector2 Position, Obstacle Obstacle, bool IsDangerous = false, bool IsTouching = true);
 
 /// <summary>
 /// A grid of the water in and around a cave, to find the way through it. The game's own waypoints in caves only roughly follow the tunnels,
@@ -27,11 +28,11 @@ public sealed class CaveMap
     private const float MaxDangerRadius = 1000; // anything bigger can't be avoided anyway, like the hallucinations in some caves
     private const int MaxSteps = 60000;
 
-    private readonly record struct Cell(bool IsBlocked, Obstacle Obstacle, bool IsDangerous = false);
+    private readonly record struct Cell(bool IsBlocked, Obstacle Obstacle, bool IsDangerous = false, bool IsTouching = false);
 
     private static readonly Point[] Directions = { new(1, 0), new(-1, 0), new(0, 1), new(0, -1), new(1, 1), new(1, -1), new(-1, 1), new(-1, -1) };
-    private static readonly Vector2[] Probes =
-        new Vector2[] { new(1, 0), new(0, 1), new(0.7071f, 0.7071f), new(0.7071f, -0.7071f) }.Select(d => d * Radius).ToArray();
+    private static readonly Vector2[] Probes = Enumerable.Range(0, 4).Select(i => new Vector2(MathF.Cos(i * MathF.PI / 4), MathF.Sin(i * MathF.PI / 4))).ToArray();
+    private static readonly Vector2[] WideProbes = Enumerable.Range(0, 8).Select(i => new Vector2(MathF.Cos(i * MathF.PI / 8), MathF.Sin(i * MathF.PI / 8))).ToArray();
 
     private readonly Dictionary<Point, Cell> cells = new();
     private readonly HashSet<Point> trouble = new();
@@ -53,13 +54,16 @@ public sealed class CaveMap
     public static CaveMap Of(Level level) =>
         new(IceChunk.FindAll(level.ExtraWalls).Concat(Shards.FindAll(level.LevelObjectManager.GetAllObjects())), FindDangers(level));
 
-    // Everything that harms people who come near it. Not crystals, because those only do something when they're touched, and they can be cut.
+    // Everything that harms people who come near it. Not crystals, because those are obstacles: they only do something when they're touched, and they can be cut.
     private static IEnumerable<(Vector2 position, float radius)> FindDangers(Level level) =>
         level.LevelObjectManager.GetAllObjects().Where(o => o?.Triggers != null).SelectMany(o => o.Triggers)
             .Where(t => t.PhysicsBody != null && t.PhysicsBody.CollidesWith.HasFlag(Physics.CollisionCharacter) && t.ColliderRadius <= MaxDangerRadius && !Shards.IsSolid(t) && (t.StatusEffects.Any() || AttacksOf(t).Count > 0))
             .Select(t => (t.WorldPosition, t.ColliderRadius));
 
     private static readonly HarmonyLib.AccessTools.FieldRef<LevelTrigger, List<Attack>> AttacksOf = HarmonyLib.AccessTools.FieldRefAccess<LevelTrigger, List<Attack>>("attacks");
+
+    /// <summary>Whether someone can float around here without getting hurt.</summary>
+    public bool IsSafe(Vector2 position) => !IsDangerous(position) && Look(CellAt(position)) is { IsBlocked: false, Obstacle: null };
 
     public bool IsDangerous(Vector2 position) => dangers.Any(d => Vector2.DistanceSquared(d.position, position) < (d.radius + DangerMargin) * (d.radius + DangerMargin));
 
@@ -71,34 +75,63 @@ public sealed class CaveMap
 
     /// <summary>Whether it's not worse to go to a point on the path in a straight line than to follow the path.</summary>
     public bool IsSafeShortcut(Vector2 from, List<PathPoint> path, int start, int end) =>
-        dangers.Count == 0 || CountDanger(from, path[end].Position) <= Enumerable.Range(start, end - start + 1).Count(i => path[i].IsDangerous);
+        !PassesObstacle(from, path[end].Position) &&
+        (dangers.Count == 0 || CountDanger(from, path[end].Position) <= Enumerable.Range(start, end - start + 1).Count(i => path[i].IsDangerous));
+
+    /// <summary>Whether there are no crystals close to this line.</summary>
+    public bool IsSafeWay(Vector2 from, Vector2 to) => !PassesObstacle(from, to);
+
+    // Also if it's only too close to one.
+    private bool PassesObstacle(Vector2 from, Vector2 to)
+    {
+        if (obstacles.Count == 0) { return false; }
+        int count = (int)(Vector2.Distance(from, to) / (Step / 2)) + 1;
+        bool isGettingAway = true;
+        for (int i = 0; i <= count; i++)
+        {
+            Cell cell = Look(CellAt(Vector2.Lerp(from, to, i / (float)count)));
+            if (cell.Obstacle == null) { isGettingAway = false; continue; }
+            // Someone who's too close already should be able to get away from it.
+            if (!isGettingAway || cell.IsTouching) { return true; }
+        }
+        return isGettingAway;
+    }
 
     public static Point CellAt(Vector2 position) => new((int)MathF.Round(position.X / Step), (int)MathF.Round(position.Y / Step));
     public static Vector2 PositionOf(Point cell) => new(cell.X * Step, cell.Y * Step);
 
     private Cell Look(Point cell)
     {
-        if (!cells.TryGetValue(cell, out Cell known))
+        if (cells.TryGetValue(cell, out Cell known) && (known.Obstacle == null || (!known.Obstacle.IsGone && !Uncuttable.Contains(known.Obstacle)))) { return known; }
+        Vector2 position = PositionOf(cell);
+        bool isBlocked = known.Obstacle == null && (Level.Loaded.IsPositionInsideWall(position) ||
+            Touches(position, Physics.CollisionLevel, f => f.Body.BodyType == BodyType.Static && !IsObstacle(f)));
+        Obstacle obstacle = null;
+        bool isTouching = false;
+        if (!isBlocked)
         {
-            Vector2 position = PositionOf(cell);
-            bool isBlocked = Level.Loaded.IsPositionInsideWall(position) || Touches(position, Physics.CollisionLevel, f => f.Body.BodyType == BodyType.Static && !IsObstacle(f));
-            Obstacle obstacle = null;
-            if (!isBlocked)
+            foreach (Obstacle o in obstacles)
             {
-                obstacle = obstacles.FirstOrDefault(o => !o.IsGone && o.Area.Contains(position) && Touches(position, Physics.CollisionLevel, f => o.Has(f.Body)));
+                if (o.IsGone || !o.Area.Contains(position)) { continue; }
+                if (Touches(position, Physics.CollisionLevel, f => o.Has(f.Body)))
+                {
+                    if (Uncuttable.Contains(o)) { return cells[cell] = new Cell(true, null); }
+                    (obstacle, isTouching) = (o, true);
+                }
+                // If it can't be cut, they'll just have to be careful.
+                else if (obstacle == null && o.Margin > 0 && !Uncuttable.Contains(o) && Touches(position, Physics.CollisionLevel, f => o.Has(f.Body), WideProbes, Radius + o.Margin)) { obstacle = o; }
             }
-            cells[cell] = known = new Cell(isBlocked, obstacle, !isBlocked && IsDangerous(position));
         }
-        if (known.Obstacle == null) { return known; }
-        if (known.Obstacle.IsGone) { return known with { Obstacle = null }; }
-        return Uncuttable.Contains(known.Obstacle) ? new Cell(true, null) : known;
+        return cells[cell] = new Cell(isBlocked, obstacle, !isBlocked && IsDangerous(position), isTouching);
     }
 
     private bool IsObstacle(Fixture f) => f.Body.UserData is VoronoiCell { IsDestructible: true } or LevelObject && obstacles.Any(o => o.Has(f.Body));
 
     // Whether there's anything in the way of someone who's right here.
-    private static bool Touches(Vector2 position, Category category, Predicate<Fixture> predicate) =>
-        Probes.Any(p => Submarine.PickBody(ConvertUnits.ToSimUnits(position - p), ConvertUnits.ToSimUnits(position + p),
+    private static bool Touches(Vector2 position, Category category, Predicate<Fixture> predicate) => Touches(position, category, predicate, Probes, Radius);
+
+    private static bool Touches(Vector2 position, Category category, Predicate<Fixture> predicate, Vector2[] probes, float radius) =>
+        probes.Select(p => p * radius).Any(p => Submarine.PickBody(ConvertUnits.ToSimUnits(position - p), ConvertUnits.ToSimUnits(position + p),
             collisionCategory: category, customPredicate: predicate, allowInsideFixture: true) != null);
 
     public bool IsOpen(Vector2 position) => !Look(CellAt(position)).IsBlocked;
@@ -175,10 +208,16 @@ public sealed class CaveMap
         var path = new List<PathPoint>();
         for (Point cell = end; ; cell = cameFrom[cell])
         {
-            path.Add(new PathPoint(PositionOf(cell), Look(cell).Obstacle, Look(cell).IsDangerous));
+            path.Add(new PathPoint(PositionOf(cell), Look(cell).Obstacle, Look(cell).IsDangerous, Look(cell).IsTouching));
             if (cameFrom[cell] == cell) { break; }
         }
         path.Reverse();
+        // Someone who's a bit too close to something can just swim away from it.
+        for (int i = 0; i < path.Count && path[i] is { Obstacle: { } near, IsTouching: false }; i++)
+        {
+            if (i > 0 && Vector2.Distance(path[i].Position, near.Position) < Vector2.Distance(path[i - 1].Position, near.Position)) { break; }
+            path[i] = path[i] with { Obstacle = null };
+        }
         return path;
     }
 

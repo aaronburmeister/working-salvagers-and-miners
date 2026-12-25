@@ -48,6 +48,13 @@ public sealed class MiningParty
 
     public bool IsCovered(MiningDive cutter, CutTarget target) => OthersThan(cutter).All(m => target.Equals(m.GuardedTarget));
 
+    /// <summary>The one that a guard should stay with, or null if there's nobody left.</summary>
+    public MiningDive WardOf(MiningDive guard)
+    {
+        var others = members.Where(m => !m.IsGuard && m.IsTakingPart).ToList();
+        return others.Count == 0 ? null : others[members.Where(m => m.IsGuard).ToList().IndexOf(guard) % others.Count];
+    }
+
     /// <summary>Whose turn it is to cut, or null if nobody can.</summary>
     public MiningDive NextCutter
     {

@@ -11,7 +11,8 @@ namespace WorkingSalvagersAndMiners;
 /// <param name="Mouth">Where they gather before they go in.</param>
 /// <param name="Length">How far it is from the sub to the ore.</param>
 /// <param name="Effort">The same, but in how much oxygen it takes: gas counts for more.</param>
-public sealed record Mine(Level.Cave Cave, CaveMap Map, Vector2 Spot, Vector2 Mouth, Vein Vein, float Length, float Effort)
+/// <param name="Bottom">The lowest place on the way.</param>
+public sealed record Mine(Level.Cave Cave, CaveMap Map, Vector2 Spot, Vector2 Mouth, Vein Vein, float Length, float Effort, float Bottom)
 {
     private const float MaxDistanceToMouth = 15000;
     private const float MaxLength = 22000; // they have to get back too
@@ -38,9 +39,10 @@ public sealed record Mine(Level.Cave Cave, CaveMap Map, Vector2 Spot, Vector2 Mo
             Rectangle area = cave.Area;
             area.Inflate(600, 600);
             var reach = map.Explore(mouth, area);
-            Vein vein = Vein.Place(cave, map, reach, MaxLength - distance, preferIce, out var path);
+            Vein vein = Vein.Find(cave, map, reach, MaxLength - distance, preferIce, out var path);
             if (vein == null) { continue; }
-            var mine = new Mine(cave, map, spot, FindMeetingPoint(approach), vein, distance + CaveMap.LengthOf(path), CaveMap.EffortOf(approach) + CaveMap.EffortOf(path));
+            var mine = new Mine(cave, map, spot, FindMeetingPoint(approach), vein, distance + CaveMap.LengthOf(path), CaveMap.EffortOf(approach) + CaveMap.EffortOf(path),
+                approach.Concat(path).Min(p => p.Position.Y));
             int danger = approach.Concat(path).Count(p => p.IsDangerous);
             if (danger > 0) { Plugin.Log($"There's no way to avoid all the gas or other dangers in that cave ({danger * CaveMap.Step / 100:0} m of it)."); }
             int ice = path.Select(p => p.Obstacle).OfType<IceChunk>().Distinct().Count(), shards = path.Select(p => p.Obstacle).OfType<Shards>().Distinct().Count();

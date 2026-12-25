@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>disable</Nullable>
-    <Version>2.1.3</Version>
+    <Version>2.2.2</Version>
     <!-- The game refuses plugins without an author and a GameVersion -->
     <Company>CreLox</Company>
     <DebugType>none</DebugType>
@@ -10,11 +10,16 @@
     <!-- Point this at your Barotrauma install folder -->
     <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Barotrauma</GameDir>
   </PropertyGroup>
+  <!-- In multiplayer, the server is a separate program, so it needs its own build: dotnet build -p:Server=true -->
+  <PropertyGroup Condition="'$(Server)' == 'true'">
+    <AssemblyName>WorkingSalvagersAndMinersServer</AssemblyName>
+    <DefineConstants>$(DefineConstants);SERVER</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Barotrauma" HintPath="$(GameDir)/Barotrauma.dll" Private="false" />
+    <Reference Include="Barotrauma" HintPath="$(GameDir)/Barotrauma.dll" Private="false" Condition="'$(Server)' != 'true'" />
+    <Reference Include="DedicatedServer" HintPath="$(GameDir)/DedicatedServer.dll" Private="false" Condition="'$(Server)' == 'true'" />
     <Reference Include="BarotraumaCore" HintPath="$(GameDir)/BarotraumaCore.dll" Private="false" />
     <Reference Include="XNATypes" HintPath="$(GameDir)/XNATypes.dll" Private="false" />
-    <Reference Include="MonoGame" HintPath="$(GameDir)/MonoGame.Framework.Windows.NetStandard.dll" Private="false" />
     <Reference Include="Farseer" HintPath="$(GameDir)/Farseer.NetStandard.dll" Private="false" />
     <Reference Include="0Harmony" HintPath="$(GameDir)/0Harmony.dll" Private="false" />
   </ItemGroup>

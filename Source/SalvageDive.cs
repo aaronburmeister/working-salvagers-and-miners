@@ -14,7 +14,7 @@ namespace WorkingSalvagersAndMiners;
 /// </summary>
 public sealed class SalvageDive : Dive, IDiver
 {
-    private enum Stage { Leaving, SwimmingToWreck, Searching, Returning, Unloading }
+    private enum Stage { Leaving, SwimmingToWreck, Searching, ChangingSections, Returning, Unloading }
 
     private const float MaxWaitAtEntrance = 40;
     private const float TimeAroundTheHull = 60; // if there's no way in
@@ -59,8 +59,10 @@ public sealed class SalvageDive : Dive, IDiver
     public bool IsInWreck => character.Submarine == wreck || (character.Submarine == null && IsInTornDeck(wreck));
     public Hull CurrentRoom => character.CurrentHull;
     public bool IsCollecting => collecting != null;
+    public Entrance EnteredBy { get; private set; }
+    public bool IsHeldUp => guardWaitTimer > 0;
     public override bool IsHome => Finished || stage == Stage.Unloading;
-    protected override Submarine SubToLeave => stage switch { Stage.Leaving => home, Stage.Returning => wreck, _ => null };
+    protected override Submarine SubToLeave => stage switch { Stage.Leaving => home, Stage.Returning or Stage.ChangingSections => wreck, _ => null };
     protected override IEnumerable<Dive> OtherDives => party.OthersThan(this).OfType<Dive>();
     protected override bool IsInside => character.Submarine == wreck;
     public Door GuardedDoor => cutter.IsOnGuard ? cutter.Door : null;
@@ -92,10 +94,11 @@ public sealed class SalvageDive : Dive, IDiver
             if (party.HomeReason != null) { StartReturning(party.HomeReason); }
             else if (Timing.TotalTimeUnpaused > leftHomeTime + MaxTimeOutside) { StartReturning("time's up"); }
             else if (OxygenLeft < MinOxygen) { StartReturning("low on oxygen"); }
+            else if (IsBadlyHurt) { StartReturning("badly hurt"); }
         }
         if (!isActive) { return; }
         // From here on, they find their own way. See DeckCrossing.
-        if (goTo != null && stage is Stage.SwimmingToWreck or Stage.Returning && IsInTornDeck(wreck)) { RemoveSubObjective(ref goTo); }
+        if (goTo != null && stage is Stage.SwimmingToWreck or Stage.ChangingSections or Stage.Returning && IsInTornDeck(wreck)) { RemoveSubObjective(ref goTo); }
         if (stage == Stage.SwimmingToWreck && canEnterWreck)
         {
             if (room != party.RoomFor(this)) { StopGoingToRoom(); }
@@ -115,7 +118,7 @@ public sealed class SalvageDive : Dive, IDiver
     private void CheckProgress(float deltaTime)
     {
         // Getting out of a sub or wreck has its own time limit.
-        if (stage is Stage.Leaving || (stage == Stage.Returning && IsInWreck)) { return; }
+        if (stage is Stage.Leaving or Stage.ChangingSections || (stage == Stage.Returning && IsInWreck)) { return; }
         swimTimer += deltaTime;
         stuckTimer += deltaTime;
         bool isStuck = false;
@@ -165,6 +168,7 @@ public sealed class SalvageDive : Dive, IDiver
             case Stage.Leaving: LeaveHome(deltaTime); break;
             case Stage.SwimmingToWreck: SwimToWreck(deltaTime); break;
             case Stage.Searching: Search(deltaTime); break;
+            case Stage.ChangingSections: ChangeSections(deltaTime); break;
             case Stage.Returning: Return(deltaTime); break;
             case Stage.Unloading: Unload(); break;
         }
@@ -205,6 +209,17 @@ public sealed class SalvageDive : Dive, IDiver
             return;
         }
         if (party.RoomFor(this) == null) { return; } // everyone's about to go home
+        if (party.IsInWrongSection(this))
+        {
+            Log("is going out to get to another part of the wreck.");
+            StopLeaving();
+            RemoveSubObjective(ref goTo);
+            cutter.Stop();
+            crossing = null;
+            atEntrance = false;
+            stage = Stage.ChangingSections;
+            return;
+        }
         if (!IsInWreck)
         {
             WayPoint entrance = party.Entrance.Outside;
@@ -228,6 +243,16 @@ public sealed class SalvageDive : Dive, IDiver
                 return;
             }
             entranceTimer = MaxWaitAtEntrance;
+            EnteredBy = party.Entrance;
+        }
+        if (guardWaitTimer > 0)
+        {
+            // Nobody depends on where a guard is, so there's no hurry. The others may open a door in the meantime, or move on.
+            guardWaitTimer -= deltaTime;
+            SteeringManager.Reset();
+            ResetProgress();
+            if (FindDoorToGuard() == null) { return; }
+            guardWaitTimer = 0;
         }
         room = party.RoomFor(this);
         if (IsInTornDeck(wreck)) { CrossDeckTo(room, deltaTime); return; }
@@ -244,6 +269,22 @@ public sealed class SalvageDive : Dive, IDiver
         },
         onCompleted: ArriveInRoom,
         onAbandon: () => GiveUpOnTarget("no path to the room"));
+    }
+
+    // The rooms that are left can only be reached from another side, so get out first.
+    private void ChangeSections(float deltaTime)
+    {
+        if (CrossDeckToGetOut(deltaTime)) { return; }
+        if (!IsInWreck)
+        {
+            StopLeaving();
+            Log("is out of the wreck.");
+            stage = Stage.SwimmingToWreck;
+            return;
+        }
+        // Somebody else gave up on it in the meantime.
+        if (!party.IsInWrongSection(this)) { StopLeaving(); stage = Stage.SwimmingToWreck; return; }
+        Leave(wreck, usedEntrance, deltaTime, onFailed: () => StartReturning("couldn't get out to the rest of the wreck"));
     }
 
     private DeckCrossing crossing;
@@ -308,7 +349,8 @@ public sealed class SalvageDive : Dive, IDiver
     {
         // They may have been chased away in the meantime.
         if (cutter.Door != null && Vector2.Distance(character.WorldPosition, cutter.Door.Item.WorldPosition) > MaxDistanceFromEntrance) { cutter.Stop(); }
-        if (cutter.Door == null)
+        if (cutter.Door == null && FindDoorToGuard() is { } guarded) { RemoveSubObjective(ref goTo); shutDoor = guarded; }
+        else if (cutter.Door == null)
         {
             bool isOutside = !IsInWreck;
             if (isOutside && Vector2.Distance(character.WorldPosition, usedEntrance.WorldPosition) > MaxDistanceFromEntrance)
@@ -337,7 +379,7 @@ public sealed class SalvageDive : Dive, IDiver
             }
             shutDoor = way.ShutDoor;
         }
-        CutResult result = cutter.Update(new DoorTarget(shutDoor), deltaTime);
+        CutResult result = cutter.Update(new DoorTarget(shutDoor), deltaTime, mayCut: !IsGuard);
         if (result == CutResult.Cutting && !isCutting) { Log("is cutting a door open."); }
         if (result == CutResult.Guarding && !isGuarding) { Log("is standing guard."); }
         isGuarding = result == CutResult.Guarding;
@@ -348,6 +390,15 @@ public sealed class SalvageDive : Dive, IDiver
         return false;
     }
 
+    // A guard doesn't have to get right up to a door, just close enough to see whoever's cutting it. There may not be room for everyone, like on a ladder.
+    private Door FindDoorToGuard() => !IsGuard ? null : party.OthersThan(this).OfType<SalvageDive>()
+        .Where(o => !o.IsGuard && o.cutter.Door is { CanBeTraversed: false } && Vector2.Distance(o.character.WorldPosition, character.WorldPosition) < MaxDistanceToGuard &&
+            Vector2.Distance(o.cutter.Door.Item.WorldPosition, character.WorldPosition) < MaxDistanceFromEntrance &&
+            character.Submarine == wreck && o.character.Submarine == wreck &&
+            Submarine.CheckVisibility(character.SimPosition, o.character.SimPosition, ignoreLevel: true) == null)
+        .Select(o => o.cutter.Door).FirstOrDefault();
+
+    private const float MaxDistanceToGuard = 400;
     private const float MaxDistanceFromEntrance = 500;
     private const float MaxDistanceFromDoor = 150;
     private Door shutDoor;
@@ -380,7 +431,12 @@ public sealed class SalvageDive : Dive, IDiver
         stage = Stage.Searching;
     }
 
+    private const float GuardRetryDelay = 3;
+    private float guardWaitTimer;
+    private Hull lastFailedRoom;
+
     private int triesToFollow;
+    private bool isLeftBehind;
 
     private void GiveUpOnTarget(string reason)
     {
@@ -393,13 +449,19 @@ public sealed class SalvageDive : Dive, IDiver
         bool isInside = IsInWreck;
         bool isRoom = (isInside || wasAtEntrance) && failedRoom != null;
         Vector2 position = isRoom ? failedRoom.WorldPosition : party.Entrance.Outside.WorldPosition;
+        if (IsGuard && isInside)
+        {
+            guardWaitTimer = GuardRetryDelay;
+            if (failedRoom == lastFailedRoom) { return; }
+            lastFailedRoom = failedRoom;
+        }
         Log($"couldn't get to {(isRoom ? $"room {failedRoom.DisplayName?.Value}" : "the entrance")} ({reason}). They're {(isInside ? "inside" : "outside")} the wreck, "
             + $"{(int)(Vector2.Distance(character.WorldPosition, position) / 100)} m away from it.");
         if (isInside) { party.SkipRoom(this, failedRoom); }
         else
         {
             atEntrance = false;
-            if (!party.SkipEntrance(party.Entrance) && ++triesToFollow >= MaxTriesToFollow) { StartReturning("couldn't follow the others"); }
+            if (!party.SkipEntrance(this, party.Entrance) && ++triesToFollow >= MaxTriesToFollow) { isLeftBehind = true; StartReturning("couldn't follow the others"); }
         }
     }
 
@@ -428,7 +490,7 @@ public sealed class SalvageDive : Dive, IDiver
             stage = Stage.SwimmingToWreck;
             return;
         }
-        if (!Collect(deltaTime)) { LookAround(deltaTime); }
+        if (IsGuard || !Collect(deltaTime)) { LookAround(deltaTime); }
     }
 
     private const float MaxTimePerItem = 12;
@@ -509,7 +571,7 @@ public sealed class SalvageDive : Dive, IDiver
         StopCollecting();
         ResetProgress();
         // Nobody stays behind on their own.
-        if (IsTakingPart) { party.GoHome($"{character.Name} is going back"); }
+        if (IsTakingPart && !(IsGuard && isLeftBehind)) { party.GoHome($"{character.Name} is going back"); }
         stage = Stage.Returning;
     }
 

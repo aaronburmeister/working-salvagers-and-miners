@@ -25,7 +25,9 @@ public static class Parking
     internal const float MinDistFromLevelEnds = 8000;
 
     public static Submarine FindWreck(Vector2 near) =>
-        Level.Loaded?.Wrecks?.Where(w => w != null).OrderBy(w => Vector2.DistanceSquared(w.WorldPosition, near)).FirstOrDefault();
+        Level.Loaded?.Wrecks?.Where(w => w != null)
+            // The one that was asked for with the game's forcewreck command, if any.
+            .OrderByDescending(w => LevelData.ConsoleForceWreck != null && w.Info.Name == LevelData.ConsoleForceWreck.Name).ThenBy(w => Vector2.DistanceSquared(w.WorldPosition, near)).FirstOrDefault();
 
     public static bool TryFindSpot(Submarine sub, Submarine wreck, bool preferLeft, out Vector2 spot)
     {

@@ -18,6 +18,7 @@ public abstract class Dive : AIObjectiveExploreOutside
 {
     protected const float MaxTimeOutside = 660;
     protected const float MinOxygen = 25; // percent left in the tank
+    private const float MinHealth = 35;
     protected const float RetryReturnDelay = 3;
     private const float MaxTimePerExit = 60; // not counting the time it takes to get a diving suit
     private const float MinTimeOutsideHull = 0.3f;
@@ -52,6 +53,9 @@ public abstract class Dive : AIObjectiveExploreOutside
 
     public Character Diver => character;
     public string Name => character.Name;
+    /// <summary>Whether they're here to protect the others, instead of doing any work.</summary>
+    public bool IsGuard { get; }
+    protected bool IsBadlyHurt => character.HealthPercentage < MinHealth;
     public bool IsLost => leftHomeTime != null && !Finished && (character.Removed || character.IsDead);
     /// <summary>False once they're on their way home, or if they can't go on.</summary>
     public abstract bool IsTakingPart { get; }
@@ -66,6 +70,7 @@ public abstract class Dive : AIObjectiveExploreOutside
         : base(character, objectiveManager, priorityModifier: 1)
     {
         this.home = home;
+        IsGuard = DiveTeam.IsGuard(character);
     }
 
     private const float SwapOxygen = 12; // percent left in the tank

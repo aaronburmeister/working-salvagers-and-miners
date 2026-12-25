@@ -19,6 +19,8 @@ public abstract class Obstacle
     public abstract float Penalty { get; }
     /// <summary>Whether it takes long enough to cut that somebody should stand guard.</summary>
     public abstract bool TakesTime { get; }
+    /// <summary>How far to stay away from it, on top of the room that someone needs to swim.</summary>
+    public virtual float Margin => 0;
     public abstract string Name { get; }
     public abstract bool Has(Body body);
     public abstract Vector2 NearestPoint(Vector2 from);
@@ -68,10 +70,13 @@ public sealed class IceChunk : Obstacle
 }
 
 /// <summary>
-/// Sharp crystals, or the ice shards that look like them. They hurt a bit when somebody touches them, but it's safe to break them from a distance.
+/// Sharp crystals, or the ice shards that look like them. They burst when somebody touches them, which stuns and injures everyone nearby.
+/// But it's safe to break them from a distance.
 /// </summary>
 public sealed class Shards : Obstacle
 {
+    private const float AimDepth = 15;
+
     private readonly LevelObject shards;
     private readonly LevelTrigger trigger;
 
@@ -92,18 +97,26 @@ public sealed class Shards : Obstacle
     {
         get
         {
-            int size = (int)trigger.ColliderRadius + 100;
+            int size = (int)(trigger.ColliderRadius + Margin) + 100;
             return new Rectangle((int)Position.X - size, (int)Position.Y - size, size * 2, size * 2);
         }
     }
 
     public override float Penalty => 150;
+    public override float Margin => 60;
     public override bool TakesTime => false;
     public override string Name => "some sharp crystals";
     public override bool Has(Body body) => trigger.PhysicsBody.FarseerBody == body;
 
     public override Vector2 NearestPoint(Vector2 from)
     {
+        // Just under the surface, so that whoever's cutting it knows how close they are.
+        if (Submarine.PickBody(ConvertUnits.ToSimUnits(from), ConvertUnits.ToSimUnits(Position), collisionCategory: Physics.CollisionLevel, customPredicate: f => Has(f.Body)) != null)
+        {
+            Vector2 surface = ConvertUnits.ToDisplayUnits(Submarine.LastPickedPosition);
+            Vector2 inwards = Position - surface;
+            return inwards.Length() > AimDepth ? surface + Vector2.Normalize(inwards) * AimDepth : Position;
+        }
         // Don't aim at the edge, because some of them are long and thin.
         Vector2 toMe = from - Position;
         float radius = trigger.ColliderRadius * 0.3f;

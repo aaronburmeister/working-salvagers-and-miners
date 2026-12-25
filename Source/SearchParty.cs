@@ -20,15 +20,22 @@ public interface IDiver
     /// <summary>The door where they're ready to protect whoever's cutting it open.</summary>
     Door GuardedDoor { get; }
     bool IsCollecting { get; }
+    /// <summary>Where they last went in.</summary>
+    Entrance EnteredBy { get; }
+    /// <summary>Guards don't search. They go wherever somebody else goes.</summary>
+    bool IsGuard { get; }
+    /// <summary>Whether it's a guard who can't get to the others at the moment.</summary>
+    bool IsHeldUp { get; }
 }
 
 /// <summary>
-/// The plan that a group of divers shares. They go in together, search every room together, then spread out
-/// and keep looking around for a while, and go home together.
+/// The plan that a group of divers shares. They go in together and search every room together. If some of the rooms can only be reached
+/// from another side, they go out and in again. Otherwise they spread out and keep looking around for a while. Then they go home together.
 /// </summary>
 public sealed class SearchParty
 {
-    public const double StayTime = 300;
+    public const double StayTime = 300, MaxStayTime = 450;
+    private const double MinTimeForSection = 60; // to get there, and look around in at least one room
     private const float SearchTimePerRoom = 15;
     private const double MaxWaitInRoom = 30;
     private const double MaxExtraTimeToCollect = 25;
@@ -38,6 +45,7 @@ public sealed class SearchParty
     private readonly HashSet<Hull> visited = new(), unreachable = new();
     private readonly Func<double> now;
     private double? enteredTime, firstArrivalTime, searchEndTime;
+    private double stayTime = StayTime;
 
     public Entrance Entrance => entrances.FirstOrDefault();
     /// <summary>Whether every room has been searched, so there's no need to stick together anymore.</summary>
@@ -53,10 +61,20 @@ public sealed class SearchParty
         this.entrances = entrances.ToList();
         this.now = now;
         sharedRoom = Entrance?.Rooms[0];
+        // It takes a while to go around.
+        if (FindNextSection() != null) { stayTime = MaxStayTime; }
     }
 
     /// <summary>The room that this diver should go to or search, or null if there's nothing left to do.</summary>
-    public Hull RoomFor(IDiver diver) => IsSpreadOut && ownRooms.TryGetValue(diver, out var own) ? own.room : sharedRoom;
+    public Hull RoomFor(IDiver diver) => IsSpreadOut && ownRooms.TryGetValue(WardOf(diver) ?? diver, out var own) ? own.room : sharedRoom;
+
+    /// <summary>Who a guard should stay with, or null if it isn't a guard, or there's nobody left.</summary>
+    private IDiver WardOf(IDiver guard)
+    {
+        if (!guard.IsGuard) { return null; }
+        var others = members.Where(m => !m.IsGuard && m.IsTakingPart).ToList();
+        return others.Count == 0 ? null : others[members.Where(m => m.IsGuard).ToList().IndexOf(guard) % others.Count];
+    }
 
     public void Join(IDiver diver) => members.Add(diver);
 
@@ -67,13 +85,18 @@ public sealed class SearchParty
     /// <summary>Called all the time by everyone who's out.</summary>
     public void Update()
     {
-        if (enteredTime is { } entered && now() > entered + StayTime) { GoHome("done"); }
+        if (enteredTime is { } entered && now() > entered + stayTime) { GoHome("done"); }
         if (members.FirstOrDefault(m => m.IsLost) is { } lost) { GoHome($"{lost.Name} didn't make it"); }
     }
 
-    public bool IsEveryoneAtTheEntrance(IDiver diver) => OthersThan(diver).All(m => m.IsAtEntrance || m.IsInWreck);
+    public bool IsEveryoneAtTheEntrance(IDiver diver) => OthersThan(diver).All(m => m.IsAtEntrance || IsInThisSection(m));
 
-    public bool IsCovered(IDiver cutter, Door door) => IsSpreadOut || OthersThan(cutter).All(m => m.GuardedDoor == door);
+    private bool IsInThisSection(IDiver diver) => diver.IsInWreck && (diver.EnteredBy == null || diver.EnteredBy == Entrance);
+
+    /// <summary>Whether this diver has to go outside and in again through another entrance.</summary>
+    public bool IsInWrongSection(IDiver diver) => Entrance != null && diver.IsInWreck && !IsInThisSection(diver);
+
+    public bool IsCovered(IDiver cutter, Door door) => IsSpreadOut || OthersThan(cutter).All(m => m.GuardedDoor == door || m.IsHeldUp);
 
     public void Arrive()
     {
@@ -96,6 +119,7 @@ public sealed class SearchParty
 
     private void SearchAlone(IDiver diver)
     {
+        if (diver.IsGuard) { return; }
         var (room, endTime) = ownRooms[diver];
         if (endTime == null) { ownRooms[diver] = (room, GetEndTime()); }
         else if (now() > endTime && !diver.IsCollecting) { ChooseOwnRoom(diver, room); }
@@ -107,17 +131,45 @@ public sealed class SearchParty
     {
         visited.Add(sharedRoom);
         firstArrivalTime = searchEndTime = null;
+        Hull next = Entrance.Rooms.FirstOrDefault(IsNew);
+        if (next != null) { sharedRoom = next; return; }
+        if (TryNextSection()) { return; }
         if (Entrance.Rooms.All(unreachable.Contains))
         {
             sharedRoom = null;
             GoHome(enteredTime == null ? "couldn't get into the wreck" : "nowhere left to go");
             return;
         }
-        Hull next = Entrance.Rooms.FirstOrDefault(r => !visited.Contains(r) && !unreachable.Contains(r));
-        if (next != null) { sharedRoom = next; return; }
-        foreach (IDiver diver in members) { ChooseOwnRoom(diver, sharedRoom); }
+        if (hasChangedSections)
+        {
+            sharedRoom = null;
+            GoHome("searched every part of the wreck");
+            return;
+        }
+        foreach (IDiver diver in members.Where(m => !m.IsGuard)) { ChooseOwnRoom(diver, sharedRoom); }
         IsSpreadOut = true;
         Plugin.Log("The divers have searched every room, so they're spreading out.");
+    }
+
+    private bool IsNew(Hull room) => !visited.Contains(room) && !unreachable.Contains(room);
+
+    private bool hasChangedSections;
+
+    // The one with the most rooms that can't be reached from here.
+    private Entrance FindNextSection() => entrances.Skip(1).Where(e => !e.Rooms.Any(Entrance.Rooms.Contains))
+        .OrderByDescending(e => e.Rooms.Count(IsNew)).FirstOrDefault(e => e.Rooms.Any(IsNew));
+
+    // Some parts of a wreck are closed off from the rest, but have their own way in.
+    private bool TryNextSection()
+    {
+        if (enteredTime is not { } entered || now() > entered + stayTime - MinTimeForSection || FindNextSection() is not { } section) { return false; }
+        entrances.Remove(section);
+        entrances.Insert(0, section);
+        hasChangedSections = true;
+        firstArrivalTime = searchEndTime = null;
+        sharedRoom = section.Rooms.First(IsNew);
+        Plugin.Log($"The divers have searched this part of the wreck. There's another part with {section.Rooms.Count(IsNew)} rooms, so they're going around.");
+        return true;
     }
 
     // Any room will do, as long as nobody else is there.
@@ -133,7 +185,8 @@ public sealed class SearchParty
 
     public void SkipRoom(IDiver diver, Hull room)
     {
-        if (room != RoomFor(diver)) { return; }
+        // Nobody has to wait for a guard, or give up because of one.
+        if (diver.IsGuard || room != RoomFor(diver)) { return; }
         // When they're spread out, everyone's been everywhere already. So it's not the room, they just had some trouble getting there.
         if (IsSpreadOut) { ChooseOwnRoom(diver, room); return; }
         unreachable.Add(room);
@@ -141,11 +194,24 @@ public sealed class SearchParty
     }
 
     /// <summary>Returns false if it's too late for that, because somebody's already inside.</summary>
-    public bool SkipEntrance(Entrance entrance)
+    public bool SkipEntrance(IDiver diver, Entrance entrance)
     {
-        if (members.Any(m => m.IsTakingPart && m.IsInWreck)) { return false; }
+        if (members.Any(m => m.IsTakingPart && IsInThisSection(m))) { return false; }
         if (entrance != Entrance) { return true; }
+        if (diver.IsGuard) { return false; }
         entrances.RemoveAt(0);
+        if (hasChangedSections)
+        {
+            // There may be another way into the same part, or another part.
+            firstArrivalTime = searchEndTime = null;
+            sharedRoom = null;
+            Entrance other = entrances.OrderByDescending(e => e.Rooms.Count(IsNew)).FirstOrDefault(e => e.Rooms.Any(IsNew));
+            if (other == null) { GoHome("couldn't get into the rest of the wreck"); return true; }
+            entrances.Remove(other);
+            entrances.Insert(0, other);
+            sharedRoom = other.Rooms.First(IsNew);
+            return true;
+        }
         visited.Clear();
         unreachable.Clear();
         firstArrivalTime = searchEndTime = null;

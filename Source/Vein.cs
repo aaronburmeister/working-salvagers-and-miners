@@ -20,7 +20,10 @@ public sealed class Vein
     private const float DistFromOtherOre = 300;
     private static readonly Identifier OreTag = "ore".ToIdentifier(), AlienOreTag = "alienore".ToIdentifier();
 
-    private readonly List<Item> items;
+    private List<Item> items = new();
+    private readonly ItemPrefab ore;
+    private readonly int amount;
+    private readonly Level.ClusterLocation wall;
     private readonly HashSet<Item> skipped = new();
     private readonly Dictionary<Item, Character> claims = new();
 
@@ -29,7 +32,7 @@ public sealed class Vein
     /// <summary>Where to swim to, in front of the wall.</summary>
     public Vector2 Front { get; }
 
-    private Vein(List<Item> items, Vector2 normal, Vector2 front) => (this.items, Normal, Front) = (items, normal, front);
+    private Vein(ItemPrefab ore, int amount, Level.ClusterLocation wall, Vector2 normal, Vector2 front) => (this.ore, this.amount, this.wall, Normal, Front) = (ore, amount, wall, normal, front);
 
     /// <summary>For miners who have already been to the cave: puts what they found in the cabinets on their sub.</summary>
     public static void Stock(Submarine sub)
@@ -59,9 +62,9 @@ public sealed class Vein
         return options.LastOrDefault().prefab;
     }
 
-    /// <summary>Puts one on a wall that can be reached. Returns null if there's no good place for it.</summary>
+    /// <summary>Picks a wall that can be reached. Returns null if there's no good place for it. The ore isn't there until <see cref="Spawn"/>.</summary>
     /// <param name="preferIce">Whether to pick a place behind some ice, if there is one.</param>
-    public static Vein Place(Level.Cave cave, CaveMap map, CaveMap.Reach reach, float maxLength, bool preferIce, out List<PathPoint> path)
+    public static Vein Find(Level.Cave cave, CaveMap map, CaveMap.Reach reach, float maxLength, bool preferIce, out List<PathPoint> path)
     {
         path = null;
         ItemPrefab ore = PickOre();
@@ -85,17 +88,24 @@ public sealed class Vein
             if (Vector2.Dot(front - wall.EdgeCenter, normal) < 30 || !Parking.HasClearPath(front, wall.EdgeCenter + normal * 40)) { continue; }
             var way = reach.PathTo(front);
             if (CaveMap.LengthOf(way) > maxLength) { continue; }
-            float score = way.Count(p => p.IsDangerous) + (map.IsDangerous(front) || map.IsDangerous(wall.EdgeCenter) ? 100 : 0) + (preferIce && !way.Any(p => p.Obstacle is IceChunk) ? 1000 : 0);
+            float score = way.Count(p => p.IsDangerous) + (map.IsSafe(front) && !map.IsDangerous(wall.EdgeCenter) ? 0 : 100) + way.Select(p => p.Obstacle).OfType<Shards>().Distinct().Count() * 10 + (preferIce && !way.Any(p => p.Obstacle is IceChunk) ? 1000 : 0);
             if (score >= bestScore) { continue; }
             (best, bestScore) = ((wall, normal, front, way), score);
             if (score == 0) { break; }
         }
         if (best is not { } spot) { return null; }
 
-        var arguments = new object[] { ore, amount, spot.wall, null, null, 0.4f };
-        PlaceOre.Invoke(Level.Loaded, arguments);
         path = spot.path;
-        return new Vein((List<Item>)arguments[3], spot.normal, spot.front);
+        return new Vein(ore, amount, spot.wall, spot.normal, spot.front);
+    }
+
+    /// <summary>Puts the ore on the wall.</summary>
+    public void Spawn()
+    {
+        var arguments = new object[] { ore, amount, wall, null, null, 0.4f };
+        PlaceOre.Invoke(Level.Loaded, arguments);
+        items = (List<Item>)arguments[3];
+        foreach (Item item in items) { Multiplayer.Announce(item); }
     }
 
     private const float DistFromWall = 160;
@@ -104,7 +114,7 @@ public sealed class Vein
     private static readonly MethodInfo GetWalls = AccessTools.DeclaredMethod(typeof(Level), "GetAllValidClusterLocations");
     private static readonly MethodInfo PlaceOre = AccessTools.DeclaredMethod(typeof(Level), "PlaceResources");
 
-    public string Description => $"{items.Count} x {items.FirstOrDefault()?.Name}";
+    public string Description => $"{amount} x {ore.Name}";
 
     public bool IsAttached(Item ore) => !ore.Removed && ore.GetComponent<Holdable>() is { Attached: true };
 
