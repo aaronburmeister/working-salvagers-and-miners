@@ -88,6 +88,13 @@ public sealed class SwimRoute
         return current;
     }
 
+    /// <summary>The first one on the way from this waypoint that isn't within a certain distance of a place, or the goal.</summary>
+    public WayPoint GetNextOutside(WayPoint start, Vector2 center, float radius)
+    {
+        while (start != Goal && Vector2.Distance(start.WorldPosition, center) < radius) { start = nextOf[start]; }
+        return start;
+    }
+
     private WayPoint lastResort;
 
     /// <summary>Call this when they're not getting any closer, for example because they're snagged on a corner.</summary>

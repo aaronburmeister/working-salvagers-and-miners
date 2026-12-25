@@ -128,11 +128,31 @@ public static class Routes
     /// </summary>
     public static Way FindWay(Submarine wreck, Hull room, Character character, WayPoint outside, bool canCut)
     {
-        var start = outside != null ? new List<WayPoint> { outside } : StartingPoints(wreck, character);
-        if (start.Count == 0)
-        {
-            start.Add(WayPoint.WayPointList.Where(w => w.Submarine == wreck).MinBy(w => Vector2.DistanceSquared(w.WorldPosition, character.WorldPosition)));
-        }
+        if (outside != null) { return FindWay(new List<WayPoint> { outside }, wreck, room, character, canCut); }
+        var start = StartingPoints(wreck, character);
+        if (start.Count > 0) { return FindWay(start, wreck, room, character, canCut); }
+        return FindWayFromNearby(wreck, room, character, canCut, onlyInSight: false);
+    }
+
+    /// <summary>
+    /// For someone in a doorway, or in some corner between the rooms. The nearest waypoint can be on the wrong side, so this tries the others too.
+    /// </summary>
+    public static Way FindWayFromNearby(Submarine wreck, Hull room, Character character, bool canCut, bool onlyInSight)
+    {
+        return WayPoint.WayPointList.Where(w => w.Submarine == wreck && Vector2.Distance(w.WorldPosition, character.WorldPosition) < MaxDistanceToStart)
+            .Select(w => (w, isInSight: SwimRoute.IsClear(character.WorldPosition, w.WorldPosition)))
+            .Where(x => x.isInSight || !onlyInSight)
+            .OrderByDescending(x => x.isInSight)
+            .ThenBy(x => Vector2.DistanceSquared(x.w.WorldPosition, character.WorldPosition))
+            .Select(x => x.w)
+            .Select(w => FindWay(new List<WayPoint> { w }, wreck, room, character, canCut))
+            .FirstOrDefault(way => way != null);
+    }
+
+    private const float MaxDistanceToStart = 600;
+
+    private static Way FindWay(List<WayPoint> start, Submarine wreck, Hull room, Character character, bool canCut)
+    {
         var cameFrom = FindReachable(start, wreck, character, canCut);
         WayPoint end = cameFrom.Keys.FirstOrDefault(w => w.CurrentHull == room);
         if (end == null) { return null; }

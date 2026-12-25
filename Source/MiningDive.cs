@@ -71,6 +71,7 @@ public sealed class MiningDive : Dive
         if (character.Submarine == home)
         {
             if (stage == Stage.Unloading) { CheckUnloading(deltaTime); }
+            else if (stage == Stage.Returning && goHome != null && IsBackInAirlock) { RemoveSubObjective(ref goHome); }
             else if (stage != Stage.Returning && party.HomeReason != null)
             {
                 Log("doesn't have to go anymore.");
@@ -423,6 +424,7 @@ public sealed class MiningDive : Dive
         if (character.Submarine == home)
         {
             if (character.CurrentHull == null) { TryGoInside(deltaTime); return; }
+            if (WaitToEnter()) { return; }
             Log("is back on the sub.");
             stage = Stage.Unloading;
             return;

@@ -60,6 +60,10 @@ public abstract class Dive : AIObjectiveExploreOutside
     protected int Rank { get; private set; }
     private List<Dive> team = new();
     private readonly SwimOrder order = new();
+    private Airlock airlock; // the one they leave through
+    private WayPoint airlockExit;
+    private bool isWaitingInAirlock;
+    private double? backInAirlockSince;
 
     /// <summary>Lines them up, for whenever they swim somewhere together.</summary>
     public static void LineUp(IEnumerable<Dive> dives)
@@ -172,14 +176,57 @@ public abstract class Dive : AIObjectiveExploreOutside
             failedToLeave = 0;
             homeExit = exits?.FirstOrDefault() ?? homeExit;
             StopLeaving();
+            if (airlock != null && !team.Any(d => d.IsUp && d.character.CurrentHull == airlock.Room)) { airlock.ShutOuterDoors(); }
             return true;
         }
+        if (isWaitingInAirlock) { StandInAirlock(); return false; }
         Leave(home, null, deltaTime, onFailed: () =>
         {
             Log("can't find a way out of the sub.");
             Finished = true;
         });
         return false;
+    }
+
+    private bool IsUp => !Finished && !character.Removed && !character.IsDead && !character.IsIncapacitated;
+
+    // Everyone uses the same one, so that they can wait for each other.
+    private Airlock AirlockAt(WayPoint exit)
+    {
+        if (airlockExit == exit) { return airlock; }
+        airlockExit = exit;
+        Dive other = team.FirstOrDefault(d => d != this && d.airlockExit == exit);
+        return airlock = other != null ? other.airlock : Airlock.Find(home, exit);
+    }
+
+    private bool ShouldWaitToLeave()
+    {
+        if (SubToLeave != home || character.Submarine != home || exits is not { Count: > 0 }) { return false; }
+        if (AirlockAt(exits[0].Outside) is not { } here || character.CurrentHull != here.Room) { return false; }
+        bool isEveryoneHere = team.Where(d => d.IsUp && d.SubToLeave == home && d.character.Submarine == home).All(d => d.character.CurrentHull == here.Room);
+        return here.ShouldWaitToLeave(isEveryoneHere, Timing.TotalTimeUnpaused);
+    }
+
+    /// <summary>On the way back in, this lets the others catch up and the water get pumped out. Returns true for as long as that takes.</summary>
+    protected bool WaitToEnter()
+    {
+        if (homeExit == null || AirlockAt(homeExit.Outside) is not { } here || character.CurrentHull != here.Room) { return false; }
+        backInAirlockSince ??= Timing.TotalTimeUnpaused;
+        bool isEveryoneHere = team.All(d => !d.IsUp || d.leftHomeTime == null || d.character.Submarine == home);
+        if (!here.ShouldWaitToEnter(isEveryoneHere, Timing.TotalTimeUnpaused - backInAirlockSince.Value)) { return false; }
+        StandInAirlock();
+        return true;
+    }
+
+    /// <summary>Whether they've got as far as the airlock, on the way back in.</summary>
+    protected bool IsBackInAirlock => homeExit != null && character.Submarine == home && character.CurrentHull != null && character.CurrentHull == AirlockAt(homeExit.Outside)?.Room;
+
+    private void StandInAirlock()
+    {
+        Vector2 toSpot = airlock.SpotFor(Rank, team.Count) - character.WorldPosition;
+        if (!character.AnimController.InWater) { toSpot.Y = 0; }
+        SteeringManager.Reset();
+        if (toSpot.Length() > 30) { SteeringManager.SteeringManual(1, Vector2.Normalize(toSpot)); }
     }
 
     // NPCs who aren't in the player's crew only look around for enemies when they're out in the water, not inside a wreck.
@@ -262,6 +309,15 @@ public abstract class Dive : AIObjectiveExploreOutside
             return;
         }
         if (exits == null || exits.Count == 0) { return; }
+        isWaitingInAirlock = ShouldWaitToLeave();
+        if (isWaitingInAirlock)
+        {
+            // Otherwise, they'd open the outer door.
+            if (goTo != null) { RemoveSubObjective(ref goTo); }
+            isPushingOff = false;
+            exitTimer = outsideHullTimer = pushOffTimer = 0;
+            return;
+        }
         if (HumanAIController.HasDivingSuit(character, 1)) { exitTimer += deltaTime; }
 
         bool isOutside = Hull.FindHull(character.WorldPosition) == null && !isInTornDeck &&
@@ -302,7 +358,7 @@ public abstract class Dive : AIObjectiveExploreOutside
     {
         RemoveSubObjective(ref goTo);
         exits = null;
-        isPushingOff = false;
+        isPushingOff = isWaitingInAirlock = false;
         exitTimer = outsideHullTimer = pushOffTimer = 0;
         ResetProgress();
     }
@@ -332,8 +388,10 @@ public abstract class Dive : AIObjectiveExploreOutside
         snagTimer += deltaTime;
         if (snagTimer > SnagCheckInterval)
         {
-            if (Vector2.Distance(snagPosition, character.WorldPosition) < SnagDistance)
+            if (Vector2.Distance(snagPosition, character.WorldPosition) >= SnagDistance) { snags = 0; }
+            else
             {
+                if (++snags >= MaxSnags) { snags = 0; shortcutTimer = ShortcutTime; }
                 route.TryAnotherWay();
                 routeTimer = 0;
                 backOffTimer = BackOffTime;
@@ -353,9 +411,31 @@ public abstract class Dive : AIObjectiveExploreOutside
             routeTimer = RouteInterval;
             nextWaypoint = route.GetNext(character.WorldPosition, out isNextInSight);
         }
+        // If they keep getting snagged on something, it's better to take the short way than to stay there.
+        shortcutTimer -= deltaTime;
+        if (shortcutTimer <= 0 && GetWayAroundPropellers() is { } around) { Steer(around - character.WorldPosition); return false; }
         Steer(nextWaypoint.WorldPosition - character.WorldPosition);
         if (!isNextInSight) { SteeringManager.SteeringAvoid(deltaTime, lookAheadDistance: 5, weight: 1); }
         return false;
+    }
+
+    private List<Engine> engines;
+
+    // Null if there's nothing in the way.
+    private Vector2? GetWayAroundPropellers()
+    {
+        engines ??= Propellers.FindEngines();
+        Vector2 position = character.WorldPosition;
+        foreach (Propellers.Hazard hazard in Propellers.Near(position, engines))
+        {
+            // If they have to be right there, it can't be helped.
+            if (Vector2.Distance(route.Goal.WorldPosition, hazard.Center) < hazard.Radius) { continue; }
+            // The waypoints follow the hull, so some are too close. Aim for the first one that isn't.
+            Vector2 target = route.GetNextOutside(nextWaypoint, hazard.Center, hazard.Radius).WorldPosition;
+            if (target == nextWaypoint.WorldPosition && !Propellers.IsInTheWay(position, target, hazard)) { continue; }
+            if (Propellers.GoAround(position, target, hazard, place => SwimRoute.IsClear(position, place)) is { } around) { return around; }
+        }
+        return null;
     }
 
     private void ResetSnagCheck()
@@ -367,7 +447,10 @@ public abstract class Dive : AIObjectiveExploreOutside
     private const float SnagCheckInterval = 3;
     private const float SnagDistance = 60;
     private const float BackOffTime = 1;
-    private float snagTimer, backOffTimer;
+    private const int MaxSnags = 5;
+    private const float ShortcutTime = 8;
+    private int snags;
+    private float snagTimer, backOffTimer, shortcutTimer;
     private Vector2 backOffDirection;
     private Vector2 snagPosition;
     private bool isNextInSight;

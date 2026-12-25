@@ -76,6 +76,7 @@ public sealed class SalvageDive : Dive, IDiver
         if (character.Submarine == home)
         {
             if (stage == Stage.Unloading) { CheckUnloading(deltaTime); }
+            else if (stage == Stage.Returning && goHome != null && IsBackInAirlock) { RemoveSubObjective(ref goHome); }
             else if (stage != Stage.Returning && party.HomeReason != null)
             {
                 Log("doesn't have to go anymore.");
@@ -278,6 +279,7 @@ public sealed class SalvageDive : Dive, IDiver
             return;
         }
         if (IsInTornDeck(wreck)) { CrossDeckTo(room, deltaTime); return; }
+        if (TryGetIntoARoom(deltaTime)) { return; }
         crossing = null;
         if (!OpenTheWay(room, deltaTime)) { return; }
         Hull target = room;
@@ -334,6 +336,29 @@ public sealed class SalvageDive : Dive, IDiver
             return;
         }
         Follow(deltaTime);
+    }
+
+    private const float MaxTimeBetweenRooms = 1.5f;
+    private float betweenRoomsTimer;
+
+    // The game's pathfinding doesn't always work in the corners of a wreck that aren't part of any room. If they're still there after a moment, take over.
+    private bool TryGetIntoARoom(float deltaTime)
+    {
+        // Two parts of the wreck can have their entrances right next to each other, so it's easy to end up in the wrong one.
+        bool isInWrongPart = character.CurrentHull != null && !party.Entrance.Rooms.Contains(character.CurrentHull);
+        if (character.Submarine != wreck || (character.CurrentHull != null && !isInWrongPart) || cutter.Door != null) { betweenRoomsTimer = 0; return false; }
+        betweenRoomsTimer += deltaTime;
+        if (betweenRoomsTimer < MaxTimeBetweenRooms && !isInWrongPart) { return false; }
+        if (crossing == null || crossing.Goal != room || crossing.IsLost(character.WorldPosition))
+        {
+            if (Routes.FindWayFromNearby(wreck, room, character, canCut: true, onlyInSight: isInWrongPart) is not { } way) { crossing = null; return false; }
+            // If there's a door in the way, it has to be opened first.
+            if (way.ShutDoor != null && !way.Path.Any(w => w.CurrentHull != null)) { return false; }
+            RemoveSubObjective(ref goTo);
+            crossing = new DeckCrossing(room, way.Path.Select(w => w.WorldPosition), character.WorldPosition);
+        }
+        Follow(deltaTime);
+        return true;
     }
 
     // Returns false once they're out of the wreck, or in a room.
@@ -611,6 +636,7 @@ public sealed class SalvageDive : Dive, IDiver
         if (character.Submarine == home && character.CurrentHull != null)
         {
             RemoveSubObjective(ref goHome);
+            if (WaitToEnter()) { return; }
             Log("is back on the sub.");
             RemoveSubObjective(ref goTo);
             stage = Stage.Unloading;
