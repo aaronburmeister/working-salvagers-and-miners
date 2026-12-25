@@ -94,6 +94,8 @@ public sealed class SalvageDive : Dive, IDiver
             else if (OxygenLeft < MinOxygen) { StartReturning("low on oxygen"); }
         }
         if (!isActive) { return; }
+        // From here on, they find their own way. See DeckCrossing.
+        if (goTo != null && stage is Stage.SwimmingToWreck or Stage.Returning && IsInTornDeck(wreck)) { RemoveSubObjective(ref goTo); }
         if (stage == Stage.SwimmingToWreck && canEnterWreck)
         {
             if (room != party.RoomFor(this)) { StopGoingToRoom(); }
@@ -228,6 +230,8 @@ public sealed class SalvageDive : Dive, IDiver
             entranceTimer = MaxWaitAtEntrance;
         }
         room = party.RoomFor(this);
+        if (IsInTornDeck(wreck)) { CrossDeckTo(room, deltaTime); return; }
+        crossing = null;
         if (!OpenTheWay(room, deltaTime)) { return; }
         Hull target = room;
         TryAddSubObjective(ref goTo, () => new AIObjectiveGoTo(target, character, objectiveManager)
@@ -240,6 +244,63 @@ public sealed class SalvageDive : Dive, IDiver
         },
         onCompleted: ArriveInRoom,
         onAbandon: () => GiveUpOnTarget("no path to the room"));
+    }
+
+    private DeckCrossing crossing;
+    private Way wayAcross;
+
+    private void CrossDeckTo(Hull room, float deltaTime)
+    {
+        if (cutter.Door != null)
+        {
+            OpenTheWay(room, deltaTime);
+            crossing = null; // there may be a new way now
+            return;
+        }
+        if (crossing == null || crossing.Goal != room || crossing.IsLost(character.WorldPosition))
+        {
+            wayAcross = Routes.FindWay(wreck, room, character, null, canCut: true);
+            if (wayAcross == null) { GiveUpOnTarget("no way there"); return; }
+            crossing = new DeckCrossing(room, wayAcross.Path.Select(w => w.WorldPosition), character.WorldPosition);
+        }
+        if (wayAcross.ShutDoor != null && TornDeck.Contains(wayAcross.InFront) &&
+            Vector2.Distance(character.WorldPosition, wayAcross.InFront.WorldPosition) < MaxDistanceFromDoor)
+        {
+            if (OpenTheWay(room, deltaTime)) { crossing = null; } // somebody else has opened it already
+            return;
+        }
+        Follow(deltaTime);
+    }
+
+    // Returns false once they're out of the wreck, or in a room.
+    private bool CrossDeckToGetOut(float deltaTime)
+    {
+        bool isInDeck = IsInTornDeck(wreck);
+        if (crossing != null && crossing.Goal != null) { crossing = null; }
+        if (crossing == null && !isInDeck) { return false; }
+        if (Hull.FindHull(character.WorldPosition) != null) { crossing = null; return false; }
+        if (character.Submarine == null && !isInDeck)
+        {
+            crossing = null;
+            Log("is out of the wreck.");
+            return false;
+        }
+        if (crossing == null || crossing.IsLost(character.WorldPosition))
+        {
+            if (Routes.FindPathOut(wreck, character, usedEntrance) is not { } path) { crossing = null; return false; }
+            StopLeaving();
+            crossing = new DeckCrossing(null, path.Select(w => w.WorldPosition), character.WorldPosition);
+        }
+        Follow(deltaTime);
+        return true;
+    }
+
+    private void Follow(float deltaTime)
+    {
+        isSwimming = true;
+        Vector2 direction = crossing.GetDirection(character.WorldPosition, deltaTime, () => Rand.Vector(1));
+        Steer(direction);
+        if (direction == Vector2.Zero) { crossing = null; } // still not there, so look again
     }
 
     // Returns true if there's nothing in the way anymore.
@@ -462,6 +523,7 @@ public sealed class SalvageDive : Dive, IDiver
             stage = Stage.Unloading;
             return;
         }
+        if (CrossDeckToGetOut(deltaTime)) { return; }
         if (IsInWreck)
         {
             Leave(wreck, usedEntrance, deltaTime, onFailed: () =>

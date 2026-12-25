@@ -13,8 +13,8 @@ public sealed record Entrance(WayPoint Outside, List<Hull> Rooms, int OpenDirect
 /// <summary>A way out: the waypoint in open water, and the direction to keep going in to get clear of the hull.</summary>
 public sealed record Exit(WayPoint Outside, Vector2 Direction);
 
-/// <summary>The first door to cut open on the way to a room (null if there's none), and the waypoint in front of it.</summary>
-public sealed record Way(Door ShutDoor, WayPoint InFront);
+/// <summary>The first door to cut open on the way to a room (null if there's none), the waypoint in front of it, and all the ones up to there.</summary>
+public sealed record Way(Door ShutDoor, WayPoint InFront, List<WayPoint> Path);
 
 /// <summary>Works out which parts of a sub or wreck a bot can get to, by following the waypoints through doors they can open.</summary>
 public static class Routes
@@ -139,9 +139,17 @@ public static class Routes
         var path = PathTo(end, cameFrom).Reverse().ToList();
         for (int i = 0; i < path.Count; i++)
         {
-            if (FindDoor(path[i]) is { } door && IsShut(path[i], door, character)) { return new Way(door, path[Math.Max(i - 1, 0)]); }
+            if (FindDoor(path[i]) is { } door && IsShut(path[i], door, character)) { return new Way(door, path[Math.Max(i - 1, 0)], path.Take(Math.Max(i, 1)).ToList()); }
         }
-        return new Way(null, end);
+        return new Way(null, end, path);
+    }
+
+    /// <summary>From where the character is to the water outside, or null if there's no way out. Prefers the way they came in.</summary>
+    public static List<WayPoint> FindPathOut(Submarine wreck, Character character, WayPoint preferred)
+    {
+        var cameFrom = FindReachable(StartingPoints(wreck, character), wreck, character, canCut: false);
+        WayPoint end = preferred != null && cameFrom.ContainsKey(preferred) ? preferred : cameFrom.Keys.FirstOrDefault(IsInOpenWater);
+        return end == null ? null : PathTo(end, cameFrom).Reverse().ToList();
     }
 
     // The waypoints in the room where the character is.
