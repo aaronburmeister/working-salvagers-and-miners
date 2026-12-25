@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using Barotrauma;
 using Barotrauma.Items.Components;
+using FarseerPhysics;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 
@@ -55,6 +56,50 @@ public abstract class Dive : AIObjectiveExploreOutside
     public string Name => character.Name;
     /// <summary>Whether they're here to protect the others, instead of doing any work.</summary>
     public bool IsGuard { get; }
+    /// <summary>Their place in line, starting at 0.</summary>
+    protected int Rank { get; private set; }
+    private List<Dive> team = new();
+    private readonly SwimOrder order = new();
+
+    /// <summary>Lines them up, for whenever they swim somewhere together.</summary>
+    public static void LineUp(IEnumerable<Dive> dives)
+    {
+        var team = SwimOrder.Sort(dives, d => d.IsGuard);
+        for (int i = 0; i < team.Count; i++) { (team[i].team, team[i].Rank) = (team, i); }
+    }
+
+    private bool IsInWater => !Finished && !character.Removed && !character.IsDead && character.Submarine != home;
+    private float Speed => ConvertUnits.ToDisplayUnits(character.AnimController.Collider.LinearVelocity.Length());
+
+    /// <summary>Whether they should let the ones ahead of them get a bit further first.</summary>
+    protected bool ShouldWaitInLine(float deltaTime) => order.ShouldWait(character.WorldPosition,
+        team.Take(Rank).Where(d => d.IsInWater).Select(d => (d.character.WorldPosition, d.Speed)), deltaTime);
+
+    private const float ElbowRoom = 100;
+    protected const float WaitingRadius = 220;
+
+    /// <summary>Floats around a place, without getting in each other's way.</summary>
+    protected void WaitAt(Vector2 spot)
+    {
+        Vector2 position = character.WorldPosition;
+        if (Vector2.Distance(position, spot) > WaitingRadius) { Steer(spot - position); return; }
+        Vector2 direction = Vector2.Zero;
+        foreach (Dive other in team.Where(d => d != this && d.IsInWater))
+        {
+            Vector2 away = position - other.character.WorldPosition;
+            if (away.Length() > ElbowRoom) { continue; }
+            // If they're in exactly the same place, they still have to go in different directions.
+            direction += away.Length() > 10 ? Vector2.Normalize(away) : new Vector2(MathF.Cos(Rank * 1.6f), MathF.Sin(Rank * 1.6f));
+        }
+        if (direction.LengthSquared() > 0.01f)
+        {
+            direction.Normalize();
+            Vector2 goal = position + direction * ElbowRoom;
+            if (Vector2.Distance(goal, spot) < WaitingRadius && SwimRoute.IsClear(position, goal)) { Steer(direction * 100); return; }
+        }
+        Steer(Vector2.Zero);
+    }
+
     protected bool IsBadlyHurt => character.HealthPercentage < MinHealth;
     public bool IsLost => leftHomeTime != null && !Finished && (character.Removed || character.IsDead);
     /// <summary>False once they're on their way home, or if they can't go on.</summary>
@@ -261,6 +306,7 @@ public abstract class Dive : AIObjectiveExploreOutside
     protected bool SwimToWaypoint(WayPoint goal, Submarine otherSub, float deltaTime)
     {
         if (Vector2.Distance(character.WorldPosition, goal.WorldPosition) < ArrivedDistance) { return true; }
+        if (ShouldWaitInLine(deltaTime)) { Steer(Vector2.Zero); return false; }
 
         isSwimming = true;
         if (route?.Goal != goal)

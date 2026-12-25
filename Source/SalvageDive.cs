@@ -237,8 +237,7 @@ public sealed class SalvageDive : Dive, IDiver
             if (entranceTimer < MaxWaitAtEntrance && !party.IsEveryoneAtTheEntrance(this))
             {
                 entranceTimer += deltaTime;
-                Vector2 toEntrance = entrance.WorldPosition - character.WorldPosition;
-                Steer(toEntrance.Length() > ArrivedDistance * 1.5f ? toEntrance : Vector2.Zero);
+                WaitAt(entrance.WorldPosition);
                 ResetProgress();
                 return;
             }
@@ -255,6 +254,19 @@ public sealed class SalvageDive : Dive, IDiver
             guardWaitTimer = 0;
         }
         room = party.RoomFor(this);
+        // One after the other, so they don't all squeeze through the same door at once.
+        if (room != lastRoom)
+        {
+            lastRoom = room;
+            startTimer = Rank * StartInterval;
+        }
+        if (startTimer > 0 && cutter.Door == null)
+        {
+            startTimer -= deltaTime;
+            SteeringManager.Reset();
+            ResetProgress();
+            return;
+        }
         if (IsInTornDeck(wreck)) { CrossDeckTo(room, deltaTime); return; }
         crossing = null;
         if (!OpenTheWay(room, deltaTime)) { return; }
@@ -384,6 +396,7 @@ public sealed class SalvageDive : Dive, IDiver
         if (result == CutResult.Guarding && !isGuarding) { Log("is standing guard."); }
         isGuarding = result == CutResult.Guarding;
         if (result == CutResult.Done && isCutting) { Log("cut through the door."); }
+        if (result == CutResult.Done) { startTimer = Rank * StartInterval; }
         if (result == CutResult.Failed) { Log("couldn't cut the door open."); GiveUpOnTarget("the door is shut"); }
         isCutting = result is CutResult.Cutting or CutResult.WaitingForCover && (isCutting || result == CutResult.Cutting);
         ResetProgress();
@@ -404,6 +417,10 @@ public sealed class SalvageDive : Dive, IDiver
     private Door shutDoor;
     private bool isCutting, isGuarding;
     private float entranceTimer;
+
+    private const float StartInterval = 0.8f;
+    private float startTimer;
+    private Hull lastRoom;
 
     private WayPoint lookout;
 

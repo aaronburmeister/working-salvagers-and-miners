@@ -127,7 +127,9 @@ public abstract class DiveTeam
         int guards = divers.Count(IsGuard);
         if (guards > 0) { Plugin.Log($"{guards} armed {(guards == 1 ? "guard is" : "guards are")} coming along."); }
 
-        foreach (Dive dive in CreateDives(divers))
+        List<Dive> team = CreateDives(divers).ToList();
+        Dive.LineUp(team);
+        foreach (Dive dive in team)
         {
             Character diver = dive.Diver;
             dives.Add(diver, dive);

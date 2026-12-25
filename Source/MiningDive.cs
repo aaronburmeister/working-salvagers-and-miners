@@ -148,7 +148,8 @@ public sealed class MiningDive : Dive
             Clear(new ObstacleTarget(swimmer.Obstacle, mine.Map), deltaTime);
             return true;
         }
-        Steer(direction * 100);
+        // Everyone picks up their own piece, so that's not something to stand in line for.
+        Steer(stage != Stage.Mining && ShouldWaitInLine(deltaTime) ? Vector2.Zero : direction * 100);
         return true;
     }
 
@@ -197,8 +198,7 @@ public sealed class MiningDive : Dive
         mouthTimer += deltaTime;
         if (mouthTimer < MaxWaitAtMouth && !party.IsEveryoneAtTheMouth(this))
         {
-            Vector2 toMouth = mine.Mouth - character.WorldPosition;
-            Steer(toMouth.Length() > ArrivedDistance * 1.5f ? toMouth : Vector2.Zero);
+            WaitAt(mine.Mouth);
             return;
         }
         ResetProgress();
@@ -238,6 +238,7 @@ public sealed class MiningDive : Dive
             Cut(target, deltaTime, mayCut: false, "");
             return;
         }
+        if (TakeTheLead(ward, deltaTime)) { return; }
         if (cutter.Target != null)
         {
             StopWorking();
@@ -252,6 +253,20 @@ public sealed class MiningDive : Dive
         }
         // If there's no way there, the miner may have squeezed through somewhere. Wait for them to come back.
         if (!Swim(position, deltaTime, p => Vector2.Distance(p, position) < EscortDistance * 0.8f && Parking.HasClearPath(p, position))) { swimmer.Reset(); Steer(Vector2.Zero); }
+    }
+
+    private const float MaxLead = 350, TooFarAhead = 500;
+
+    // On the way in, the first guard goes ahead of everyone. Returns false if it's better to stay close to the miner.
+    private bool TakeTheLead(MiningDive ward, float deltaTime)
+    {
+        Vector2 position = ward.character.WorldPosition;
+        if (Rank != 0 || ward.stage != Stage.SwimmingToOre || !IsCloseTo(position, TooFarAhead)) { return false; }
+        bool isWaiting = IsAtVein || (cutter.Target == null && (!IsCloseTo(position, MaxLead) || !SwimRoute.IsClear(character.WorldPosition, position)));
+        if (!isWaiting) { return Swim(mine.Vein.Front, deltaTime); }
+        ResetProgress();
+        Steer(Vector2.Zero);
+        return true;
     }
 
     private bool wasAtVein;
