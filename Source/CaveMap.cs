@@ -258,8 +258,18 @@ public sealed class CaveMap
         cameFrom[first] = first;
         costs[first] = 0;
         queue.Enqueue(first, 0);
-        while (queue.TryDequeue(out Point current, out _) && done.Count < MaxSteps)
+        int tries = 0;
+        while (done.Count < MaxSteps)
         {
+            if (!queue.TryDequeue(out Point current, out _))
+            {
+                // Maybe that was just a nook, and the rest of the cave is on the other side of them.
+                if (isGoal == null || ++tries > 4 || FindOtherStart(from, done) is not { } other) { break; }
+                cameFrom[other] = other;
+                costs[other] = 0;
+                queue.Enqueue(other, 0);
+                continue;
+            }
             if (!done.Add(current)) { continue; }
             if (isGoal != null && isGoal(PositionOf(current))) { return (cameFrom, costs, current); }
             foreach (Point direction in Directions)
@@ -279,6 +289,15 @@ public sealed class CaveMap
             }
         }
         return (cameFrom, costs, null);
+    }
+
+    private Point? FindOtherStart(Vector2 from, HashSet<Point> except)
+    {
+        const int range = 4;
+        Point center = CellAt(from);
+        return Enumerable.Range(-range, range * 2 + 1).SelectMany(x => Enumerable.Range(-range, range * 2 + 1).Select(y => new Point(center.X + x, center.Y + y)))
+            .Where(c => !except.Contains(c)).OrderBy(c => Vector2.DistanceSquared(PositionOf(c), from))
+            .Where(c => !Look(c).IsBlocked).Select(c => (Point?)c).FirstOrDefault();
     }
 
     private bool IsNextToWall(Point cell)

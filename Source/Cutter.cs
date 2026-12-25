@@ -15,7 +15,6 @@ public enum CutResult { Cutting, WaitingForCover, Guarding, Done, Failed }
 /// <summary>Cuts a door, ice or ore with a plasma cutter. If somebody else is already doing that, keeps out of their way with a weapon at the ready.</summary>
 public sealed class Cutter
 {
-    private const float MaxDistance = 150, MinDistance = 90; // from the target
     private const float MaxCuttingTime = 60;
     private const float WaitingDistance = 220;
     private const float MaxTimeToGetReady = 3;
@@ -23,11 +22,14 @@ public sealed class Cutter
     private const float MaxAimError = 0.35f;
     private const float LineWidth = 25; // where nobody should be when it's on
     private const float KeepClear = 70; // from that line, for the others
+    private const float MaxShootingDistance = 400;
+    private const float TimeToAim = 0.4f;
     private const float TimeToShatter = 0.2f; // just long enough to see the beam
     private const float MaxTimeBlocked = 2; // before the one in front takes over
 
     private static readonly Identifier CutterIdentifier = "plasmacutter".ToIdentifier();
     private static readonly Identifier WeaponTag = "rangedweapon".ToIdentifier();
+    private static readonly Identifier AmmoTag = "handheldammo".ToIdentifier();
     private static readonly Dictionary<CutTarget, Cutter> AtWork = new();
     private static readonly ConditionalWeakTable<Character, Cutter> Cutters = new();
 
@@ -85,6 +87,15 @@ public sealed class Cutter
         }
         IsOnGuard = false;
         Item cutter = FindCutter(character);
+        if (cutter == null && target is ObstacleTarget { Obstacle: Shards })
+        {
+            if (FindLoadedWeapon() is not { } weapon) { StandGuard(deltaTime); return CutResult.Guarding; }
+            AtWork[target] = this;
+            timer += deltaTime;
+            if (timer > MaxCuttingTime) { target.GiveUp(); Stop(); return CutResult.Failed; }
+            if (Hold(weapon)) { ShootAt(weapon, deltaTime); }
+            return CutResult.Cutting;
+        }
         if (cutter == null) { Stop(); return CutResult.Failed; }
         AtWork[target] = this;
 
@@ -101,6 +112,32 @@ public sealed class Cutter
         if (Hold(cutter)) { Cut(cutter, deltaTime); }
         if (blockedTimer > MaxTimeBlocked && TryHandOver()) { return CutResult.Guarding; }
         return hasStarted ? CutResult.Cutting : CutResult.WaitingForCover;
+    }
+
+    private Item FindLoadedWeapon() => character.Inventory.FindItem(i => i.HasTag(WeaponTag) && i.OwnInventory != null &&
+        i.OwnInventory.AllItems.Any(ammo => ammo.Condition > 0 && ammo.HasTag(AmmoTag)), recursive: false);
+
+    // Guards don't have a cutter, but crystals also break when they're shot.
+    private void ShootAt(Item weapon, float deltaTime)
+    {
+        Vector2 from = character.AnimController.AimSourceWorldPos;
+        Vector2 target = Target.AimPoint(from);
+        ai.SteeringManager.Reset();
+        character.ReleaseSecondaryItem();
+        Vector2 toTarget = target - from;
+        if (toTarget.Length() > MaxShootingDistance) { Swim(toTarget); }
+        else if (toTarget.Length() < WaitingDistance) { Swim(-toTarget); }
+        character.CursorPosition = target - (character.Submarine?.Position ?? Vector2.Zero);
+        character.SetInput(InputType.Aim, hit: false, held: true);
+        Face();
+        if (toTarget.Length() > MaxShootingDistance || weapon.body == null || FindFriendInTheWay(weapon.WorldPosition, target) != null) { beamTimer = 0; return; }
+        Vector2 aim = VectorExtensions.Forward(weapon.body.TransformedRotation);
+        if (MathF.Abs(MathUtils.GetShortestAngle(MathUtils.VectorToAngle(aim), MathUtils.VectorToAngle(toTarget))) > MaxAimError) { return; }
+        beamTimer += deltaTime;
+        if (beamTimer < TimeToAim) { return; }
+        character.SetInput(InputType.Shoot, hit: false, held: true);
+        weapon.Use(deltaTime, user: character);
+        if (beamTimer > TimeToAim + TimeToShatter) { ((ObstacleTarget)Target).Obstacle.Shatter(character, deltaTime); }
     }
 
     public void HoldWeapon()
@@ -142,8 +179,8 @@ public sealed class Cutter
         character.ReleaseSecondaryItem();
         ai.SteeringManager.Reset();
         Vector2 toTarget = target - from;
-        if (toTarget.Length() > MaxDistance) { Swim(toTarget); }
-        else if (Target.Distance(toTarget) < MinDistance) { Swim(Target.Away(-toTarget)); }
+        if (toTarget.Length() > Target.MaxDistance) { Swim(toTarget); }
+        else if (Target.Distance(toTarget) < Target.MinDistance) { Swim(Target.Away(-toTarget)); }
 
         character.CursorPosition = target - (character.Submarine?.Position ?? Vector2.Zero);
         character.SetInput(InputType.Aim, hit: false, held: true);
@@ -155,7 +192,7 @@ public sealed class Cutter
             character.AnimController.Collider.SmoothRotate(MathUtils.VectorToAngle(toCursor), 5);
         }
 
-        if (toTarget.Length() > MaxDistance * 1.3f || cutter.body == null) { return; }
+        if (toTarget.Length() > Target.MaxDistance + 45 || cutter.body == null) { return; }
         Vector2 aim = VectorExtensions.Forward(cutter.body.TransformedRotation);
         if (MathF.Abs(MathUtils.GetShortestAngle(MathUtils.VectorToAngle(aim), MathUtils.VectorToAngle(toTarget))) > MaxAimError) { return; }
         blocker = FindFriendInTheWay(cutter.WorldPosition, target);

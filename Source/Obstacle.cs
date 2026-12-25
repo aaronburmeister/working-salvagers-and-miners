@@ -104,8 +104,8 @@ public sealed class Shards : Obstacle
         }
     }
 
-    public override float Penalty => 150;
-    public override float Margin => 60;
+    public override float Penalty => 60; // they're gone in a moment, so a big detour isn't worth it
+    public override float Margin => 110; // someone who's swimming is longer than they are wide
     public override bool TakesTime => false;
     public override string Name => "some sharp crystals";
     public override bool Has(Body body) => trigger.PhysicsBody.FarseerBody == body;

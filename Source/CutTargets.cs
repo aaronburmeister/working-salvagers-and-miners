@@ -16,6 +16,9 @@ public abstract record CutTarget
     public virtual float Distance(Vector2 toTarget) => toTarget.Length();
     /// <summary>The direction that leads away from it.</summary>
     public virtual Vector2 Away(Vector2 fromTarget) => fromTarget.LengthSquared() > 1 ? Vector2.Normalize(fromTarget) : Vector2.UnitY;
+    /// <summary>How close to get to it, and how close is too close.</summary>
+    public virtual float MaxDistance => 150;
+    public virtual float MinDistance => 90;
     /// <summary>Whether to wait until somebody's standing guard.</summary>
     public virtual bool NeedsCover => true;
     /// <summary>Called when it takes way too long.</summary>
@@ -56,6 +59,9 @@ public sealed record ObstacleTarget(Obstacle Obstacle, CaveMap Map) : CutTarget
     public override bool NeedsCover => Obstacle.TakesTime;
     public override Vector2 Position => Obstacle.Position;
     public override Vector2 AimPoint(Vector2 from) => Obstacle.NearestPoint(from);
+    // Stay out of reach of anything that bursts when it's touched.
+    public override float MaxDistance => Obstacle is Shards ? 180 : base.MaxDistance;
+    public override float MinDistance => Obstacle is Shards ? 140 : base.MinDistance;
     // It's faster to go around, or do without, than to keep trying.
     public override void GiveUp() => Map.Uncuttable.Add(Obstacle);
 }

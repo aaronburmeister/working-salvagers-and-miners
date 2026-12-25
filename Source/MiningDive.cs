@@ -106,6 +106,7 @@ public sealed class MiningDive : Dive
             swimmer.Reset();
             stage = Stage.Leaving;
         }
+        hasSwum = false;
         switch (stage)
         {
             case Stage.Leaving:
@@ -122,13 +123,15 @@ public sealed class MiningDive : Dive
     }
 
     private const float ReactionTime = 0.5f;
-    private const float RoomForWorking = 15, RoomForWaiting = 50; // between them and any crystals
+    private const float RoomForWorking = 15, RoomForWaiting = 60, RoomForSwimming = 60; // between them and any crystals
 
-    // While they're busy at the ore, a current can push them around. On the way there, the map takes care of this.
+    private bool hasSwum;
+
+    // While they're busy at the ore or waiting for someone, a current can push them around.
     private void AvoidCrystals()
     {
-        bool isAtWork = stage == Stage.Mining || (stage == Stage.SwimmingToOre && IsGuard && party.WardOf(this) is { stage: Stage.Mining });
-        if (!isAtWork || IsCollecting || (cutter.Target is ObstacleTarget && !isGuarding)) { return; }
+        bool isAtWork = stage == Stage.Mining || (stage == Stage.SwimmingToOre && IsGuard);
+        if (!isAtWork || hasSwum || IsCollecting || (cutter.Target is ObstacleTarget && !isGuarding)) { return; }
         float room = isCutting ? RoomForWorking : RoomForWaiting;
         if (mine.Map.AwayFromCrystals(character.WorldPosition + Velocity * ReactionTime, room) is { } away) { Steer(away * 100); }
     }
@@ -146,7 +149,7 @@ public sealed class MiningDive : Dive
         }
         if (cutter.Target is ObstacleTarget { IsDone: true } cleared)
         {
-            if (isCutting) { Log($"cut through {cleared.Obstacle.Name}."); }
+            if (isCutting) { Log(IsGuard ? $"shot {cleared.Obstacle.Name}." : $"cut through {cleared.Obstacle.Name}."); }
             cutter.Stop();
             isCutting = isGuarding = false;
             swimmer.Reset();
@@ -162,13 +165,18 @@ public sealed class MiningDive : Dive
             return true;
         }
         // Everyone picks up their own piece, so that's not something to stand in line for.
-        Steer(stage != Stage.Mining && ShouldWaitInLine(deltaTime) ? Vector2.Zero : direction * 100);
+        if (stage != Stage.Mining && ShouldWaitInLine(deltaTime)) { direction = Vector2.Zero; }
+        // They don't turn on the spot, and they sink a bit when they wait, so don't get swept into any crystals.
+        hasSwum = true;
+        if (mine.Map.AwayFromCrystals(character.WorldPosition + Velocity * ReactionTime, RoomForSwimming) is { } away) { direction += away * 1.5f; }
+        Steer(direction * 100);
         return true;
     }
 
     private void Clear(ObstacleTarget target, float deltaTime)
     {
-        CutResult result = Cut(target, deltaTime, mayCut: !IsGuard, $"is cutting through {target.Obstacle.Name}.");
+        CutResult result = Cut(target, deltaTime, mayCut: !IsGuard || target.Obstacle is Shards,
+            IsGuard ? $"is shooting at {target.Obstacle.Name} to clear the way." : $"is cutting through {target.Obstacle.Name}.");
         if (result is CutResult.Done or CutResult.Failed) { swimmer.Reset(); }
         if (result == CutResult.Failed)
         {
