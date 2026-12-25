@@ -75,6 +75,7 @@ public sealed class Cutter
         if (target != Target) { Stop(); Target = target; }
         if (target.IsDone) { Stop(); return CutResult.Done; }
         isAllowedToCut = mayCut;
+        if (!mayCut && AtWork.GetValueOrDefault(target) == this) { AtWork.Remove(target); }
 
         if (!mayCut || (AtWork.TryGetValue(target, out Cutter other) && other != this && other.IsWorking))
         {

@@ -128,7 +128,7 @@ public sealed class MiningDive : Dive
     private void AvoidCrystals()
     {
         bool isAtWork = stage == Stage.Mining || (stage == Stage.SwimmingToOre && IsGuard && party.WardOf(this) is { stage: Stage.Mining });
-        if (!isAtWork || IsCollecting || cutter.Target is ObstacleTarget) { return; }
+        if (!isAtWork || IsCollecting || (cutter.Target is ObstacleTarget && !isGuarding)) { return; }
         float room = isCutting ? RoomForWorking : RoomForWaiting;
         if (mine.Map.AwayFromCrystals(character.WorldPosition + Velocity * ReactionTime, room) is { } away) { Steer(away * 100); }
     }
@@ -304,9 +304,35 @@ public sealed class MiningDive : Dive
         }
         MiningDive next = party.NextCutter;
         if (next == null) { party.GoHome("no way to cut the ore"); return; }
+        if (ClearCrystals(next, deltaTime)) { return; }
         CutResult result = Cut(new OreTarget(ore, mine.Vein), deltaTime, mayCut: next == this, "is cutting some ore loose.");
         if (result == CutResult.Failed) { Log("couldn't cut the ore loose."); }
     }
+
+    private const float TooCloseToOre = 200;
+
+    // Before they start on the ore, get rid of any crystals that somebody could bump into there. Returns false if there aren't any (left).
+    private bool ClearCrystals(MiningDive next, float deltaTime)
+    {
+        // Everyone else watches whoever's doing it.
+        ObstacleTarget target = (next == this ? cutter.Target : next.CurrentTarget) as ObstacleTarget;
+        if (target != null && (target.IsDone || mine.Map.Uncuttable.Contains(target.Obstacle))) { target = null; crystalTimer = 0; }
+        if (target == null && next == this)
+        {
+            crystalTimer -= deltaTime;
+            if (crystalTimer <= 0)
+            {
+                crystalTimer = 1;
+                var places = mine.Vein.AttachedPositions.Append(mine.Vein.Front);
+                if (mine.Map.FindCrystalNear(places, TooCloseToOre, mine.Vein.Front, character.WorldPosition) is { } crystal) { target = new ObstacleTarget(crystal, mine.Map); }
+            }
+        }
+        if (target == null) { return false; }
+        Cut(target, deltaTime, mayCut: next == this, "is clearing away some sharp crystals.");
+        return true;
+    }
+
+    private float crystalTimer;
 
     // Returns false if there's nothing to pick up.
     private bool Collect(float deltaTime)

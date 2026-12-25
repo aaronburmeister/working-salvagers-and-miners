@@ -78,6 +78,16 @@ public sealed class CaveMap
         !PassesObstacle(from, path[end].Position) &&
         (dangers.Count == 0 || CountDanger(from, path[end].Position) <= Enumerable.Range(start, end - start + 1).Count(i => path[i].IsDangerous));
 
+    /// <summary>The crystals that are close enough to one of these places to be a problem, and can be cut from around there. The nearest one first.</summary>
+    public Obstacle FindCrystalNear(IEnumerable<Vector2> places, float distance, Vector2 seenFrom, Vector2 nearestTo) => obstacles
+        .Where(o => o.Margin > 0 && !o.IsGone && !Uncuttable.Contains(o))
+        .Where(o => places.Any(p => Vector2.Distance(o.NearestPoint(p), p) < distance) && CanSee(o, seenFrom))
+        .OrderBy(o => Vector2.DistanceSquared(o.NearestPoint(nearestTo), nearestTo)).FirstOrDefault();
+
+    private static bool CanSee(Obstacle o, Vector2 from) =>
+        Submarine.PickBody(ConvertUnits.ToSimUnits(from), ConvertUnits.ToSimUnits(o.NearestPoint(from)), collisionCategory: Physics.CollisionLevel,
+            customPredicate: f => !o.Has(f.Body) && f.Body.BodyType == BodyType.Static) == null;
+
     /// <summary>The direction that leads away from any crystals that are closer than this, or null if there aren't any.</summary>
     public Vector2? AwayFromCrystals(Vector2 position, float margin)
     {

@@ -99,6 +99,9 @@ public sealed class Vein
         return new Vein(ore, amount, spot.wall, spot.normal, spot.front);
     }
 
+    /// <summary>Where the pieces are that are still stuck to the wall.</summary>
+    public IEnumerable<Vector2> AttachedPositions => items.Where(IsAttached).Select(i => i.WorldPosition);
+
     /// <summary>Puts the ore on the wall.</summary>
     public void Spawn()
     {
