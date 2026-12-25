@@ -118,6 +118,19 @@ public sealed class MiningDive : Dive
             case Stage.Returning: Return(deltaTime); break;
             case Stage.Unloading: Unload(); break;
         }
+        AvoidCrystals();
+    }
+
+    private const float ReactionTime = 0.5f;
+    private const float RoomForWorking = 15, RoomForWaiting = 50; // between them and any crystals
+
+    // While they're busy at the ore, a current can push them around. On the way there, the map takes care of this.
+    private void AvoidCrystals()
+    {
+        bool isAtWork = stage == Stage.Mining || (stage == Stage.SwimmingToOre && IsGuard && party.WardOf(this) is { stage: Stage.Mining });
+        if (!isAtWork || IsCollecting || cutter.Target is ObstacleTarget) { return; }
+        float room = isCutting ? RoomForWorking : RoomForWaiting;
+        if (mine.Map.AwayFromCrystals(character.WorldPosition + Velocity * ReactionTime, room) is { } away) { Steer(away * 100); }
     }
 
     private bool IsCloseTo(Vector2 position, float distance) => Vector2.Distance(character.WorldPosition, position) < distance;

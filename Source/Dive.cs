@@ -69,7 +69,8 @@ public abstract class Dive : AIObjectiveExploreOutside
     }
 
     private bool IsInWater => !Finished && !character.Removed && !character.IsDead && character.Submarine != home;
-    private float Speed => ConvertUnits.ToDisplayUnits(character.AnimController.Collider.LinearVelocity.Length());
+    protected Vector2 Velocity => ConvertUnits.ToDisplayUnits(character.AnimController.Collider.LinearVelocity);
+    private float Speed => Velocity.Length();
 
     /// <summary>Whether they should let the ones ahead of them get a bit further first.</summary>
     protected bool ShouldWaitInLine(float deltaTime) => order.ShouldWait(character.WorldPosition,

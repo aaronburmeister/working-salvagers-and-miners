@@ -78,6 +78,19 @@ public sealed class CaveMap
         !PassesObstacle(from, path[end].Position) &&
         (dangers.Count == 0 || CountDanger(from, path[end].Position) <= Enumerable.Range(start, end - start + 1).Count(i => path[i].IsDangerous));
 
+    /// <summary>The direction that leads away from any crystals that are closer than this, or null if there aren't any.</summary>
+    public Vector2? AwayFromCrystals(Vector2 position, float margin)
+    {
+        Vector2 away = Vector2.Zero;
+        foreach (Obstacle o in obstacles)
+        {
+            if (o.Margin <= 0 || o.IsGone || !o.Area.Contains(position)) { continue; }
+            if (!Touches(position, Physics.CollisionLevel, f => o.Has(f.Body), WideProbes, Radius + margin)) { continue; }
+            if (Vector2.DistanceSquared(position, o.Position) > 1) { away += Vector2.Normalize(position - o.Position); }
+        }
+        return away.LengthSquared() > 0.01f ? Vector2.Normalize(away) : null;
+    }
+
     /// <summary>Whether there are no crystals close to this line.</summary>
     public bool IsSafeWay(Vector2 from, Vector2 to) => !PassesObstacle(from, to);
 
