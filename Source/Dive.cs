@@ -218,7 +218,16 @@ public abstract class Dive : AIObjectiveExploreOutside
         }
         if (exits == null)
         {
-            if (character.CurrentHull == null && !IsInTornDeck(sub)) { SteeringManager.Reset(); return; } // in a doorway, so it's not clear where they are
+            if (character.CurrentHull == null && !IsInTornDeck(sub))
+            {
+                // In a doorway, so it's not clear where they are. If they're stuck there, move a bit.
+                doorwayTimer += deltaTime;
+                if (doorwayTimer < MaxTimeInDoorway) { SteeringManager.Reset(); return; }
+                if (doorwayTimer > MaxTimeInDoorway + 1) { doorwayTimer = 0; doorwayDirection = Rand.Vector(1); }
+                Steer(doorwayDirection * 100);
+                return;
+            }
+            doorwayTimer = 0;
             exits = Routes.FindExits(sub, character, preferredExit);
         }
         if (exits.Count == 0)
@@ -283,6 +292,10 @@ public abstract class Dive : AIObjectiveExploreOutside
         StopLeaving();
         exits = left;
     }
+
+    private const float MaxTimeInDoorway = 2;
+    private float doorwayTimer;
+    private Vector2 doorwayDirection = Rand.Vector(1);
 
     protected void StopLeaving()
     {

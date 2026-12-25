@@ -60,7 +60,7 @@ public sealed class SalvageDive : Dive, IDiver
     public Hull CurrentRoom => character.CurrentHull;
     public bool IsCollecting => collecting != null;
     public Entrance EnteredBy { get; private set; }
-    public bool IsHeldUp => guardWaitTimer > 0;
+    public bool IsHeldUp => retryTimer > 0;
     public override bool IsHome => Finished || stage == Stage.Unloading;
     protected override Submarine SubToLeave => stage switch { Stage.Leaving => home, Stage.Returning or Stage.ChangingSections => wreck, _ => null };
     protected override IEnumerable<Dive> OtherDives => party.OthersThan(this).OfType<Dive>();
@@ -209,8 +209,18 @@ public sealed class SalvageDive : Dive, IDiver
             return;
         }
         if (party.RoomFor(this) == null) { return; } // everyone's about to go home
+        // Close to a hatch, the game already counts them as being in the wreck. At the new entrance, that doesn't mean that they're still in the old part.
+        if (hasLeftSection && party.IsInWrongSection(this) &&
+            Vector2.Distance(character.WorldPosition, party.Entrance.Outside.WorldPosition) < Vector2.Distance(character.WorldPosition, EnteredBy.Outside.WorldPosition))
+        {
+            EnteredBy = party.Entrance;
+            usedEntrance = party.Entrance.Outside;
+            atEntrance = true;
+            entranceTimer = 0;
+        }
         if (party.IsInWrongSection(this))
         {
+            hasLeftSection = false;
             Log("is going out to get to another part of the wreck.");
             StopLeaving();
             RemoveSubObjective(ref goTo);
@@ -244,14 +254,14 @@ public sealed class SalvageDive : Dive, IDiver
             entranceTimer = MaxWaitAtEntrance;
             EnteredBy = party.Entrance;
         }
-        if (guardWaitTimer > 0)
+        if (retryTimer > 0)
         {
-            // Nobody depends on where a guard is, so there's no hurry. The others may open a door in the meantime, or move on.
-            guardWaitTimer -= deltaTime;
+            // The others may open a door in the meantime, or move on.
+            retryTimer -= deltaTime;
             SteeringManager.Reset();
             ResetProgress();
             if (FindDoorToGuard() == null) { return; }
-            guardWaitTimer = 0;
+            retryTimer = 0;
         }
         room = party.RoomFor(this);
         // One after the other, so they don't all squeeze through the same door at once.
@@ -291,6 +301,7 @@ public sealed class SalvageDive : Dive, IDiver
         {
             StopLeaving();
             Log("is out of the wreck.");
+            hasLeftSection = true;
             stage = Stage.SwimmingToWreck;
             return;
         }
@@ -403,8 +414,8 @@ public sealed class SalvageDive : Dive, IDiver
         return false;
     }
 
-    // A guard doesn't have to get right up to a door, just close enough to see whoever's cutting it. There may not be room for everyone, like on a ladder.
-    private Door FindDoorToGuard() => !IsGuard ? null : party.OthersThan(this).OfType<SalvageDive>()
+    // Nobody else has to get right up to the door, just close enough to see whoever's cutting it. There may not be room for everyone, like on a ladder.
+    private Door FindDoorToGuard() => party.IsSpreadOut && !IsGuard ? null : party.OthersThan(this).OfType<SalvageDive>()
         .Where(o => !o.IsGuard && o.cutter.Door is { CanBeTraversed: false } && Vector2.Distance(o.character.WorldPosition, character.WorldPosition) < MaxDistanceToGuard &&
             Vector2.Distance(o.cutter.Door.Item.WorldPosition, character.WorldPosition) < MaxDistanceFromEntrance &&
             character.Submarine == wreck && o.character.Submarine == wreck &&
@@ -448,12 +459,13 @@ public sealed class SalvageDive : Dive, IDiver
         stage = Stage.Searching;
     }
 
-    private const float GuardRetryDelay = 3;
-    private float guardWaitTimer;
+    private const float RetryDelay = 3;
+    private float retryTimer;
     private Hull lastFailedRoom;
 
     private int triesToFollow;
-    private bool isLeftBehind;
+    private bool isLeftBehind, hasLeftSection;
+    private readonly HashSet<Hull> retried = new();
 
     private void GiveUpOnTarget(string reason)
     {
@@ -466,9 +478,11 @@ public sealed class SalvageDive : Dive, IDiver
         bool isInside = IsInWreck;
         bool isRoom = (isInside || wasAtEntrance) && failedRoom != null;
         Vector2 position = isRoom ? failedRoom.WorldPosition : party.Entrance.Outside.WorldPosition;
+        // It can be crowded, or they were on a ladder and the game wasn't sure where they are. That's no reason for everyone to skip the room.
+        if (!IsGuard && isInside && failedRoom != null && retried.Add(failedRoom)) { retryTimer = RetryDelay; return; }
         if (IsGuard && isInside)
         {
-            guardWaitTimer = GuardRetryDelay;
+            retryTimer = RetryDelay;
             if (failedRoom == lastFailedRoom) { return; }
             lastFailedRoom = failedRoom;
         }
