@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Barotrauma;
 using Barotrauma.Extensions;
 using Barotrauma.Items.Components;
@@ -20,17 +21,21 @@ public sealed class Cutter
     private const float MaxTimeToGetReady = 3;
     private const float MaxWaitForCover = 20;
     private const float MaxAimError = 0.35f;
+    private const float LineWidth = 25; // where nobody should be when it's on
+    private const float KeepClear = 70; // from that line, for the others
+    private const float MaxTimeBlocked = 2; // before the one in front takes over
 
     private static readonly Identifier CutterIdentifier = "plasmacutter".ToIdentifier();
     private static readonly Identifier WeaponTag = "rangedweapon".ToIdentifier();
     private static readonly Dictionary<CutTarget, Cutter> AtWork = new();
+    private static readonly ConditionalWeakTable<Character, Cutter> Cutters = new();
 
     private readonly Character character;
     private readonly HumanAIController ai;
     private readonly Func<CutTarget, bool> isCovered;
     private readonly Func<Vector2, bool> isDangerous;
-    private float timer, guardTimer, coverTimer;
-    private bool hasStarted;
+    private float timer, guardTimer, coverTimer, blockedTimer;
+    private bool hasStarted, isAllowedToCut;
 
     public CutTarget Target { get; private set; }
     public Door Door => (Target as DoorTarget)?.Door;
@@ -45,6 +50,7 @@ public sealed class Cutter
         this.isCovered = isCovered;
         this.character = character;
         ai = (HumanAIController)character.AIController;
+        Cutters.AddOrUpdate(character, this);
     }
 
     public static bool HasCutter(Character character) => FindCutter(character) != null;
@@ -57,7 +63,7 @@ public sealed class Cutter
     {
         if (Target != null && AtWork.GetValueOrDefault(Target) == this) { AtWork.Remove(Target); }
         Target = null;
-        timer = guardTimer = coverTimer = 0;
+        timer = guardTimer = coverTimer = blockedTimer = 0;
         IsOnGuard = hasStarted = false;
     }
 
@@ -68,6 +74,7 @@ public sealed class Cutter
     {
         if (target != Target) { Stop(); Target = target; }
         if (target.IsDone) { Stop(); return CutResult.Done; }
+        isAllowedToCut = mayCut;
 
         if (!mayCut || (AtWork.TryGetValue(target, out Cutter other) && other != this && other.IsWorking))
         {
@@ -90,6 +97,7 @@ public sealed class Cutter
             return CutResult.Failed;
         }
         if (Hold(cutter)) { Cut(cutter, deltaTime); }
+        if (blockedTimer > MaxTimeBlocked && TryHandOver()) { return CutResult.Guarding; }
         return hasStarted ? CutResult.Cutting : CutResult.WaitingForCover;
     }
 
@@ -106,7 +114,8 @@ public sealed class Cutter
         ai.SteeringManager.Reset();
         Vector2 away = character.WorldPosition - Target.Position;
         Vector2 direction = Target.Away(away);
-        if (away.LengthSquared() < WaitingDistance * WaitingDistance && !isDangerous(character.WorldPosition + direction * 100)) { Swim(direction); }
+        if (AtWork.TryGetValue(Target, out Cutter worker) && worker != this && worker.IsWorking && IsInTheWayOf(worker, out Vector2 sidestep)) { Swim(sidestep); }
+        else if (away.LengthSquared() < WaitingDistance * WaitingDistance && !isDangerous(character.WorldPosition + direction * 100)) { Swim(direction); }
         // Keep the gun on the target, also while backing away from it.
         character.CursorPosition = Target.Position - (character.Submarine?.Position ?? Vector2.Zero);
         character.SetInput(InputType.Aim, hit: false, held: true);
@@ -147,24 +156,42 @@ public sealed class Cutter
         if (toTarget.Length() > MaxDistance * 1.3f || cutter.body == null) { return; }
         Vector2 aim = VectorExtensions.Forward(cutter.body.TransformedRotation);
         if (MathF.Abs(MathUtils.GetShortestAngle(MathUtils.VectorToAngle(aim), MathUtils.VectorToAngle(toTarget))) > MaxAimError) { return; }
-        if (!hasStarted) { return; }
-        if (IsFriendInTheWay(cutter.WorldPosition, target)) { return; }
+        blocker = FindFriendInTheWay(cutter.WorldPosition, target);
+        blockedTimer = blocker == null ? 0 : blockedTimer + deltaTime;
+        if (!hasStarted || blocker != null) { return; }
         character.SetInput(InputType.Shoot, hit: false, held: true);
         cutter.GetComponent<RepairTool>()?.Use(deltaTime, character);
     }
 
-    private bool IsFriendInTheWay(Vector2 from, Vector2 to)
+    private Character blocker;
+
+    private Character FindFriendInTheWay(Vector2 from, Vector2 to) => Character.CharacterList.FirstOrDefault(c =>
+        c != character && !c.IsDead && ai.IsFriendly(c) && c.AnimController.Limbs.Any(limb => LineOfFire.IsInTheWay(from, to, limb.WorldPosition, LineWidth)));
+
+    // Whoever's between them and the target may as well do it, instead of both waiting for each other in a narrow tunnel.
+    private bool TryHandOver()
     {
-        Vector2 direction = to - from;
-        float length = direction.Length();
-        if (length < 1) { return false; }
-        direction /= length;
-        return Character.CharacterList.Any(c => c != character && !c.IsDead && ai.IsFriendly(c) && c.AnimController.Limbs.Any(limb =>
-        {
-            Vector2 toLimb = limb.WorldPosition - from;
-            float along = Vector2.Dot(toLimb, direction);
-            return along > 0 && along < length && MathF.Abs(toLimb.X * direction.Y - toLimb.Y * direction.X) < 25;
-        }));
+        if (blocker == null || !Cutters.TryGetValue(blocker, out Cutter other) || !Equals(other.Target, Target) || !other.isAllowedToCut || !other.IsWorking || !HasCutter(blocker)) { return false; }
+        CutTarget target = Target;
+        // They've all been waiting already.
+        (other.hasStarted, other.coverTimer, other.timer, other.IsOnGuard) = (hasStarted, coverTimer, timer, false);
+        Stop();
+        Target = target;
+        AtWork[target] = other;
+        return true;
+    }
+
+    // Get out of the way sideways, because backing off would only push them into whoever's cutting.
+    private bool IsInTheWayOf(Cutter worker, out Vector2 sidestep)
+    {
+        sidestep = Vector2.Zero;
+        Vector2 from = worker.character.AnimController.AimSourceWorldPos;
+        Vector2 to = Target.AimPoint(from), position = character.WorldPosition;
+        if (!LineOfFire.IsInTheWay(from, to, position, KeepClear) &&
+            !character.AnimController.Limbs.Any(l => LineOfFire.IsInTheWay(from, to, l.WorldPosition, LineWidth * 1.5f))) { return false; }
+        sidestep = LineOfFire.Sidestep(from, to, position, KeepClear + 10,
+            (side, distance) => SwimRoute.IsClear(position, position + side * distance) && !isDangerous(position + side * distance));
+        return true;
     }
 
     private void Face() => character.AnimController.TargetDir = Target.Position.X > character.WorldPosition.X ? Direction.Right : Direction.Left;

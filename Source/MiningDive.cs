@@ -51,6 +51,9 @@ public sealed class MiningDive : Dive
     /// <summary>What they're ready to protect somebody else at, while they're cutting it.</summary>
     public CutTarget GuardedTarget => cutter.IsOnGuard ? cutter.Target : null;
     private CutTarget CurrentTarget => cutter.Target;
+    /// <summary>Whether they can see this one from close by. Otherwise, there's no point in waiting for them to stand guard.</summary>
+    public bool IsNear(MiningDive other) =>
+        IsCloseTo(other.character.WorldPosition, EscortDistance * 1.5f) && SwimRoute.IsClear(character.WorldPosition, other.character.WorldPosition);
 
     protected override Submarine SubToLeave => stage == Stage.Leaving ? home : null;
     protected override IEnumerable<Dive> OtherDives => party.OthersThan(this);

@@ -46,7 +46,7 @@ public sealed class MiningParty
 
     public bool IsEveryoneAtTheMouth(MiningDive miner) => OthersThan(miner).All(m => m.HasReachedMouth);
 
-    public bool IsCovered(MiningDive cutter, CutTarget target) => OthersThan(cutter).All(m => target.Equals(m.GuardedTarget));
+    public bool IsCovered(MiningDive cutter, CutTarget target) => OthersThan(cutter).All(m => target.Equals(m.GuardedTarget) || (m.IsGuard && !m.IsNear(cutter)));
 
     /// <summary>The one that a guard should stay with, or null if there's nobody left.</summary>
     public MiningDive WardOf(MiningDive guard)
