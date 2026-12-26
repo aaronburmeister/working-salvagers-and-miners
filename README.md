@@ -8,7 +8,9 @@ A Barotrauma mod that gives NPC salvager and mining subs real work to do. They t
 
 ## Build it
 
-You need the .NET 8 SDK and the game. Set `GameDir` if it isn't installed in the default Steam folder.
+You need the .NET 8 SDK and the game. `./build.sh` builds the mod and puts it in the game's LocalMods folder. `./build.sh 2.2.14` changes the version first. If the game isn't in the default Steam folder, set `GAME_DIR`.
+
+Or build the DLLs by hand:
 
 ```
 cd Source
