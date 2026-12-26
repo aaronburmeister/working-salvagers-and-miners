@@ -213,7 +213,7 @@ public abstract class Dive : AIObjectiveExploreOutside
         if (homeExit == null || AirlockAt(homeExit.Outside) is not { } here || character.CurrentHull != here.Room) { return false; }
         backInAirlockSince ??= Timing.TotalTimeUnpaused;
         bool isEveryoneHere = team.All(d => !d.IsUp || d.leftHomeTime == null || d.character.Submarine == home);
-        if (!here.ShouldWaitToEnter(isEveryoneHere, Timing.TotalTimeUnpaused - backInAirlockSince.Value)) { return false; }
+        if (!here.ShouldWaitToEnter(isEveryoneHere, Timing.TotalTimeUnpaused - backInAirlockSince.Value, Timing.TotalTimeUnpaused)) { return false; }
         StandInAirlock();
         return true;
     }

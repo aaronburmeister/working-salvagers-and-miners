@@ -13,13 +13,13 @@ namespace WorkingSalvagersAndMiners;
 /// </summary>
 public sealed class Airlock
 {
-    private const double MaxTimeToGather = 60, MaxTimeForOthers = 40, MaxTimeToPump = 20, MaxTimeToClose = 4;
-    private const float DoorwaySize = 70;
+    private const double MaxTimeToGather = 60, MaxTimeForOthers = 40, MaxTimeToPump = 25, MaxTimeToClose = 4;
+    private const float DoorwaySize = 50, ClearOfDoors = 80;
     private const float DryEnough = 10; // percent
 
     public Hull Room { get; }
     private readonly List<Gap> outerGaps, innerGaps;
-    private double? gatheringSince, closingSince;
+    private double? gatheringSince, closingSince, enteringSince;
     private bool hasOpened;
 
     private Airlock(Hull room, List<Gap> outerGaps, List<Gap> innerGaps) => (Room, this.outerGaps, this.innerGaps) = (room, outerGaps, innerGaps);
@@ -54,18 +54,20 @@ public sealed class Airlock
 
     /// <summary>Whether someone who's just come in should stay in here for now. Shuts the outer door once everyone's here.</summary>
     /// <param name="waitingTime">How long they've been in here.</param>
-    public bool ShouldWaitToEnter(bool isEveryoneHere, double waitingTime)
+    public bool ShouldWaitToEnter(bool isEveryoneHere, double waitingTime, double now)
     {
-        if (!isEveryoneHere && waitingTime < MaxTimeForOthers) { return true; }
-        if (waitingTime > MaxTimeForOthers + MaxTimeToPump) { return false; }
-        return !ShutOuterDoors() || Room.WaterPercentage > DryEnough;
+        if (!isEveryoneHere && waitingTime < MaxTimeForOthers) { enteringSince = null; return true; }
+        enteringSince ??= now;
+        // Someone may be floating in the doorway. The door pushes them aside.
+        bool isShut = ShutOuterDoors(force: now > enteringSince + MaxTimeToClose / 2);
+        return (!isShut || Room.WaterPercentage > DryEnough) && now < enteringSince + MaxTimeToPump;
     }
 
     /// <summary>For the last one out or in. Returns whether they're shut.</summary>
-    public bool ShutOuterDoors()
+    public bool ShutOuterDoors(bool force = false)
     {
         bool isShut = true;
-        foreach (Gap gap in outerGaps) { isShut &= Shut(gap, force: false); }
+        foreach (Gap gap in outerGaps) { isShut &= Shut(gap, force); }
         return isShut;
     }
 
@@ -80,10 +82,11 @@ public sealed class Airlock
         return false;
     }
 
-    /// <summary>Where to stand, so that everyone fits.</summary>
+    /// <summary>Where to stand, so that everyone fits, and nobody's in the way of the doors at the sides.</summary>
     public Vector2 SpotFor(int rank, int count)
     {
         Rectangle rect = Room.WorldRect;
-        return new Vector2(MathHelper.Lerp(rect.X, rect.Right, (rank + 1f) / (count + 1f)), rect.Y - rect.Height / 2f);
+        float margin = System.Math.Min(ClearOfDoors, rect.Width / 3f);
+        return new Vector2(MathHelper.Lerp(rect.X + margin, rect.Right - margin, (rank + 0.5f) / count), rect.Y - rect.Height / 2f);
     }
 }
