@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Barotrauma;
 using Barotrauma.Items.Components;
 using Barotrauma.Plugins;
@@ -12,24 +13,27 @@ public sealed class Plugin : IBarotraumaPlugin
     private static readonly IDebugConsole DebugConsole = PluginServiceProvider.GetService<IDebugConsole>();
     private static readonly IHarmonyProvider HarmonyProvider = PluginServiceProvider.GetService<IHarmonyProvider>();
 
-    private const string AlwaysDiveCommand = "salvagersalwaysdive", MineCommand = "salvagersmine", GuardsCommand = "salvagersguards";
+    private const string AlwaysDiveCommand = "salvagersalwaysdive", MineCommand = "salvagersmine", GuardsCommand = "salvagersguards", LogCommand = "salvagerslog";
+    private static bool logToConsole;
 
     public void Init()
     {
+        ModLog.Open(SaveUtil.DefaultSaveFolder);
+        ModLog.Write($"Working Salvagers and Miners v{typeof(Plugin).Assembly.GetName().Version?.ToString(3)}, Barotrauma v{GameMain.Version}, {System.Environment.OSVersion.Platform}");
         HarmonyProvider.PatchAll();
         Register(AlwaysDiveCommand,
             AlwaysDiveCommand + ": Toggles whether salvagers go to the wreck even if it's behind them. Affects the next level you load.",
             _ =>
             {
                 TestSettings.AlwaysDive = !TestSettings.AlwaysDive;
-                Log(TestSettings.AlwaysDive ? "Salvagers will always go to the wreck. Reload the level to see it." : "Salvagers will skip wrecks that are behind them.");
+                Reply(TestSettings.AlwaysDive ? "Salvagers will always go to the wreck. Reload the level to see it." : "Salvagers will skip wrecks that are behind them.");
             });
         Register(MineCommand,
             MineCommand + ": Toggles whether salvagers go mining in a cave instead, behind some ice if possible. Affects the next level you load.",
             _ =>
             {
                 TestSettings.MineInstead = !TestSettings.MineInstead;
-                Log(TestSettings.MineInstead ? "Salvagers will go mining in a cave. Reload the level to see it." : "Salvagers will go to wrecks again.");
+                Reply(TestSettings.MineInstead ? "Salvagers will go mining in a cave. Reload the level to see it." : "Salvagers will go to wrecks again.");
             });
         Register(GuardsCommand,
             GuardsCommand + " [1/2/3/off]: Sends the guards of a deeper biome along: 1 = Europan Ridge, 2 = Aphotic Plateau and The Great Sea, 3 = Hydrothermal Wastes. Affects the next level you load.",
@@ -45,9 +49,16 @@ public sealed class Plugin : IBarotraumaPlugin
                     _ => (TestSettings.GuardDifficulty, "Use 1, 2, 3 or off.")
                 };
                 TestSettings.GuardDifficulty = difficulty;
-                Log(message);
+                Reply(message);
             }, () => new[] { new[] { "1", "2", "3", "off" } });
-        DebugConsole.NewMessage("Working Salvagers and Miners: loaded.");
+        Register(LogCommand,
+            LogCommand + ": Toggles whether the console shows what the crews are doing. It's always in " + ModLog.FileName + ", next to your saves.",
+            _ =>
+            {
+                logToConsole = !logToConsole;
+                Reply(logToConsole ? "The console shows what the crews are doing." : $"The console stays quiet. You can still find everything in {ModLog.FileName}, next to your saves.");
+            });
+        DebugConsole.NewMessage($"Working Salvagers and Miners: loaded. The log is in {ModLog.FileName}, next to your saves.");
     }
 
     private static void Register(string command, string help, System.Action<string[]> execute, System.Func<string[][]> getValidArgs = null) =>
@@ -58,11 +69,30 @@ public sealed class Plugin : IBarotraumaPlugin
         DebugConsole.RegisterCommand(command, help, CommandFlags.None, args => execute(args), getValidArgs);
 #endif
 
-    internal static void Log(string message) => DebugConsole.NewMessage("[Working Salvagers and Miners] " + message);
+    private const string Prefix = "[Working Salvagers and Miners] ";
 
-    internal static void LogError(string message, System.Exception e) => DebugConsole.NewMessage($"[Working Salvagers and Miners] {message}: {e}", Color.Red);
+    /// <summary>For what the crews are doing.</summary>
+    internal static void Log(string message)
+    {
+        ModLog.Write(message);
+        if (logToConsole) { DebugConsole.NewMessage(Prefix + message); }
+    }
 
-    public void OnContentLoaded() { }
+    // The answer to a command.
+    private static void Reply(string message)
+    {
+        ModLog.Write(message);
+        DebugConsole.NewMessage(Prefix + message);
+    }
+
+    internal static void LogError(string message, System.Exception e)
+    {
+        ModLog.Write($"ERROR: {message}: {e}");
+        DebugConsole.NewMessage($"{Prefix}{message}: {e.Message} There's more about it in {ModLog.FileName}, next to your saves.", Color.Red);
+    }
+
+    // Problems are often about a combination of mods.
+    public void OnContentLoaded() => ModLog.Write("Mods: " + string.Join(", ", ContentPackageManager.EnabledPackages.All.Select(p => $"{p.Name} {p.ModVersion}")));
 
     // The game removes this plugin's Harmony patches by itself when it unloads.
     public void Dispose()
@@ -70,6 +100,7 @@ public sealed class Plugin : IBarotraumaPlugin
         DebugConsole.DeregisterCommand(AlwaysDiveCommand);
         DebugConsole.DeregisterCommand(MineCommand);
         DebugConsole.DeregisterCommand(GuardsCommand);
+        DebugConsole.DeregisterCommand(LogCommand);
     }
 }
 
@@ -222,11 +253,20 @@ public static class AllowSteering
 {
     public static void Postfix(SubmarineEncounterMission __instance, ShipCommandManager ___shipCommandManager)
     {
+        DescribeLevel(__instance.MissionSub);
         if (___shipCommandManager != null && Voyage.HasDestination(__instance.MissionSub))
         {
             ___shipCommandManager.AllowPatrolling = true;
             Voyage.SetCommander(__instance.MissionSub, ___shipCommandManager);
         }
+    }
+
+    // Makes it possible to look at the same level again.
+    private static void DescribeLevel(Submarine sub)
+    {
+        LevelData level = Level.Loaded?.LevelData;
+        string wrecks = string.Join(", ", Submarine.Loaded.Where(s => s.Info.IsWreck).Select(s => s.Info.Name));
+        ModLog.Write($"--- {sub?.Info.Name} in {level?.Biome?.Identifier.Value}, difficulty {level?.Difficulty:0}, level seed {level?.Seed}, wrecks: {(wrecks.Length > 0 ? wrecks : "none")}");
     }
 }
 

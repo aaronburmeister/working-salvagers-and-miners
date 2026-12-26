@@ -6,6 +6,14 @@ A Barotrauma mod that gives NPC salvager and mining subs real work to do. They t
 - Only takes extra items and ore that the mod adds, never what the game puts there
 - Made for Barotrauma v1.15.41.0
 
+## Report a bug
+
+Please attach the log file, `WorkingSalvagersAndMiners_log.txt`. It's next to your saves, which is here on Windows:
+
+`%LOCALAPPDATA%\Daedalic Entertainment GmbH\Barotrauma`
+
+It has what the crews did, the level they were in and the list of mods you use. If you host a multiplayer game, there's also one that ends in `_server_log.txt`. To follow along in the console (F3), use the command `salvagerslog`.
+
 ## Build it
 
 You need the .NET 8 SDK and the game. `./build.sh` builds the mod and puts it in the game's LocalMods folder. `./build.sh 2.2.14` changes the version first. If the game isn't in the default Steam folder, set `GAME_DIR`.
