@@ -52,13 +52,13 @@ public sealed class Plugin : IBarotraumaPlugin
                 Reply(message);
             }, () => new[] { new[] { "1", "2", "3", "off" } });
         Register(LogCommand,
-            LogCommand + ": Toggles whether the console shows what the crews are doing. It's always in " + ModLog.FileName + ", next to your saves.",
+            LogCommand + ": Toggles whether the console shows what the crews are doing. It's always in " + ModLog.Location + ", next to your saves.",
             _ =>
             {
                 logToConsole = !logToConsole;
-                Reply(logToConsole ? "The console shows what the crews are doing." : $"The console stays quiet. You can still find everything in {ModLog.FileName}, next to your saves.");
+                Reply(logToConsole ? "The console shows what the crews are doing." : $"The console stays quiet. You can still find everything in {ModLog.Location}, next to your saves.");
             });
-        DebugConsole.NewMessage($"Working Salvagers and Miners: loaded. The log is in {ModLog.FileName}, next to your saves.");
+        DebugConsole.NewMessage($"Working Salvagers and Miners: loaded. The log is in {ModLog.Location}, next to your saves.");
     }
 
     private static void Register(string command, string help, System.Action<string[]> execute, System.Func<string[][]> getValidArgs = null) =>
@@ -88,7 +88,7 @@ public sealed class Plugin : IBarotraumaPlugin
     internal static void LogError(string message, System.Exception e)
     {
         ModLog.Write($"ERROR: {message}: {e}");
-        DebugConsole.NewMessage($"{Prefix}{message}: {e.Message} There's more about it in {ModLog.FileName}, next to your saves.", Color.Red);
+        DebugConsole.NewMessage($"{Prefix}{message}: {e.Message} There's more about it in {ModLog.Location}, next to your saves.", Color.Red);
     }
 
     // Problems are often about a combination of mods.

@@ -8,11 +8,11 @@ A Barotrauma mod that gives NPC salvager and mining subs real work to do. They t
 
 ## Report a bug
 
-Please attach the log file, `WorkingSalvagersAndMiners_log.txt`. It's next to your saves, which is here on Windows:
+Please attach the file `log.txt`. On Windows, it's in this folder:
 
-`%LOCALAPPDATA%\Daedalic Entertainment GmbH\Barotrauma`
+`%LOCALAPPDATA%\Daedalic Entertainment GmbH\Barotrauma\ModData\Working Salvagers and Miners`
 
-It has what the crews did, the level they were in and the list of mods you use. If you host a multiplayer game, there's also one that ends in `_server_log.txt`. To follow along in the console (F3), use the command `salvagerslog`.
+It has what the crews did, the level they were in and the list of mods you use. If you host a multiplayer game, there's also a `server_log.txt`. To follow along in the console (F3), use the command `salvagerslog`.
 
 ## Build it
 
