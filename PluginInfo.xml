@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same files work on every platform. The server is a separate program, which has its own build of the mod. -->
+<PluginInfo notsyncedinmultiplayer="false">
+  <MainAssemblyInfo assemblypath="%ModDir%/WorkingSalvagersAndMiners_2.2.13.dll" platforms="Any" targets="Client" />
+  <MainAssemblyInfo assemblypath="%ModDir%/WorkingSalvagersAndMinersServer_2.2.13.dll" platforms="Any" targets="Server" />
+</PluginInfo>

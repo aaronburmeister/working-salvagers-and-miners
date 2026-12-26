@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<npcsets>
+  <!-- The code looks for NPCs whose identifier starts with "salvagediver" and sends them into the wreck.
+       They use the plasma cutter on doors that are shut. They get their diving suits from the sub's lockers. -->
+  <npcset identifier="salvagedivernpcs">
+    <npc identifier="salvagediver_coalition" job="mechanic" aimspeed="0.7" aimaccuracy="0.5">
+      <ItemSet>
+        <Item identifier="bluejumpsuit2" equip="true" />
+        <Item identifier="headset" equip="true" showpreview="false" />
+        <Item identifier="idcard" equip="true" showpreview="false" />
+        <Item identifier="harpoongun">
+          <Item identifier="spear" amount="6" infinite="true" />
+          <Item identifier="flashlight">
+            <Item identifier="batterycell" />
+          </Item>
+        </Item>
+        <!-- Spares, because NPCs can only get more of the infinite ones when no enemy is close. -->
+        <Item identifier="spear" amount="6" />
+        <Item identifier="divingknife" />
+        <Item identifier="antibleeding1" amount="4" />
+        <!-- Spare air, in case there's gas in a cave. Only one fits in a slot. -->
+        <Item identifier="oxygentank" amount="2" />
+        <Item identifier="plasmacutter">
+          <Item identifier="oxygentank" />
+        </Item>
+      </ItemSet>
+    </npc>
+    <npc identifier="salvagediver_separatist" job="mechanic" aimspeed="0.7" aimaccuracy="0.5">
+      <ItemSet>
+        <Item identifier="mechanicseparatistsuniform1" equip="true" />
+        <Item identifier="headset" equip="true" showpreview="false" />
+        <Item identifier="idcard" equip="true" showpreview="false" />
+        <Item identifier="harpoongun">
+          <Item identifier="spear" amount="6" infinite="true" />
+          <Item identifier="flashlight">
+            <Item identifier="batterycell" />
+          </Item>
+        </Item>
+        <!-- Spares, because NPCs can only get more of the infinite ones when no enemy is close. -->
+        <Item identifier="spear" amount="6" />
+        <Item identifier="divingknife" />
+        <Item identifier="antibleeding1" amount="4" />
+        <!-- Spare air, in case there's gas in a cave. Only one fits in a slot. -->
+        <Item identifier="oxygentank" amount="2" />
+        <Item identifier="plasmacutter">
+          <Item identifier="oxygentank" />
+        </Item>
+      </ItemSet>
+    </npc>
+    <!-- Guards, whose identifier starts with "salvageguard". They come along from the second biome on (1), and are better armed from the third one on (2).
+         They only have the ammo that they carry. -->
+    <npc identifier="salvageguard1_coalition" job="securityofficer" healthmultiplier="1.1" aimspeed="1.0" aimaccuracy="0.7">
+      <ItemSet commonness="1">
+        <Item identifier="securityuniform3" equip="true" />
+        <Item identifier="headset" equip="true" showpreview="false" />
+        <Item identifier="idcard" equip="true" showpreview="false" />
+        <Item identifier="smg">
+          <Item identifier="smgmagazine" />
+          <Item identifier="flashlight">
+            <Item identifier="batterycell" />
+          </Item>
+        </Item>
+        <Item identifier="smgmagazine" amount="4" />
+        <Item identifier="divingknife" />
+        <Item identifier="antibleeding1" amount="8" />
+        <Item identifier="antibloodloss1" amount="4" />
+        <Item identifier="oxygentank" amount="2" />
+      </ItemSet>
+    </npc>
+    <npc identifier="salvageguard2_coalition" job="securityofficer" healthmultiplier="1.25" aimspeed="1.0" aimaccuracy="0.8">
+      <ItemSet commonness="1">
+        <Item identifier="securityuniform3" equip="true" />
+        <Item identifier="headset" equip="true" showpreview="false" />
+        <Item identifier="idcard" equip="true" showpreview="false" />
+        <Item identifier="assaultrifle">
+          <Item identifier="assaultriflemagazine" />
+          <Item identifier="flashlight">
+            <Item identifier="batterycell" />
+          </Item>
+        </Item>
+        <Item identifier="assaultriflemagazine" amount="4" />
+        <Item identifier="divingknife" />
+        <Item identifier="antibleeding1" amount="8" />
+        <Item identifier="antibloodloss1" amount="4" />
+        <Item identifier="oxygentank" amount="2" />
+      </ItemSet>
+      <ItemSet commonness="0.4">
+        <Item identifier="securityuniform3" equip="true" />
+        <Item identifier="headset" equip="true" showpreview="false" />
+        <Item identifier="idcard" equip="true" showpreview="false" />
+        <Item identifier="shotgun">
+          <Item identifier="shotgunshell" amount="6" />
+          <Item identifier="flashlight">
+            <Item identifier="batterycell" />
+          </Item>
+        </Item>
+        <Item identifier="shotgunshell" amount="24" />
+        <Item identifier="divingknife" />
+        <Item identifier="antibleeding1" amount="8" />
+        <Item identifier="antibloodloss1" amount="4" />
+        <Item identifier="oxygentank" amount="2" />
+      </ItemSet>
+    </npc>
+    <npc identifier="salvageguard1_separatist" job="securityofficer" healthmultiplier="1.1" aimspeed="1.0" aimaccuracy="0.7">
+      <ItemSet commonness="1">
+        <Item identifier="securityseparatistsuniform3" equip="true" />
+        <Item identifier="headset" equip="true" showpreview="false" />
+        <Item identifier="idcard" equip="true" showpreview="false" />
+        <Item identifier="smg">
+          <Item identifier="smgmagazine" />
+          <Item identifier="flashlight">
+            <Item identifier="batterycell" />
+          </Item>
+        </Item>
+        <Item identifier="smgmagazine" amount="4" />
+        <Item identifier="divingknife" />
+        <Item identifier="antibleeding1" amount="8" />
+        <Item identifier="antibloodloss1" amount="4" />
+        <Item identifier="oxygentank" amount="2" />
+      </ItemSet>
+    </npc>
+    <npc identifier="salvageguard2_separatist" job="securityofficer" healthmultiplier="1.25" aimspeed="1.0" aimaccuracy="0.8">
+      <ItemSet commonness="1">
+        <Item identifier="securityseparatistsuniform3" equip="true" />
+        <Item identifier="headset" equip="true" showpreview="false" />
+        <Item identifier="idcard" equip="true" showpreview="false" />
+        <Item identifier="assaultrifle">
+          <Item identifier="assaultriflemagazine" />
+          <Item identifier="flashlight">
+            <Item identifier="batterycell" />
+          </Item>
+        </Item>
+        <Item identifier="assaultriflemagazine" amount="4" />
+        <Item identifier="divingknife" />
+        <Item identifier="antibleeding1" amount="8" />
+        <Item identifier="antibloodloss1" amount="4" />
+        <Item identifier="oxygentank" amount="2" />
+      </ItemSet>
+      <ItemSet commonness="0.4">
+        <Item identifier="securityseparatistsuniform3" equip="true" />
+        <Item identifier="headset" equip="true" showpreview="false" />
+        <Item identifier="idcard" equip="true" showpreview="false" />
+        <Item identifier="shotgun">
+          <Item identifier="shotgunshell" amount="6" />
+          <Item identifier="flashlight">
+            <Item identifier="batterycell" />
+          </Item>
+        </Item>
+        <Item identifier="shotgunshell" amount="24" />
+        <Item identifier="divingknife" />
+        <Item identifier="antibleeding1" amount="8" />
+        <Item identifier="antibloodloss1" amount="4" />
+        <Item identifier="oxygentank" amount="2" />
+      </ItemSet>
+    </npc>
+  </npcset>
+</npcsets>

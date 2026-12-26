@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentPackage name="Working Salvagers and Miners" modversion="2.2.13" corepackage="False" gameversion="1.15.41.0">
+  <Text file="%ModDir%/Texts.xml" />
+  <NPCSets file="%ModDir%/NPCs.xml" />
+  <PluginInfo file="%ModDir%/PluginInfo.xml" />
+</ContentPackage>

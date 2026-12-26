@@ -63,7 +63,8 @@ public abstract class Dive : AIObjectiveExploreOutside
     private Airlock airlock; // the one they leave through
     private WayPoint airlockExit;
     private bool isWaitingInAirlock;
-    private double? backInAirlockSince;
+    private double? backInAirlockSince, helpingSince;
+    private readonly FirstAid firstAid;
 
     /// <summary>Lines them up, for whenever they swim somewhere together.</summary>
     public static void LineUp(IEnumerable<Dive> dives)
@@ -120,6 +121,7 @@ public abstract class Dive : AIObjectiveExploreOutside
         : base(character, objectiveManager, priorityModifier: 1)
     {
         this.home = home;
+        firstAid = new FirstAid(character);
         IsGuard = DiveTeam.IsGuard(character);
     }
 
@@ -147,6 +149,21 @@ public abstract class Dive : AIObjectiveExploreOutside
         if (old != null) { character.Inventory.TryPutItem(old, character, AnySlot); }
         Log("switched to a fresh oxygen tank.");
     }
+
+    public override void Update(float deltaTime)
+    {
+        base.Update(deltaTime);
+        // Not in the middle of a fight.
+        if (Finished || objectiveManager.CurrentObjective != this) { return; }
+        try { firstAid.Give(team.Select(d => d.character), Timing.TotalTimeUnpaused); }
+        catch (Exception e)
+        {
+            if (!hasFailedToHelp) { Plugin.LogError($"{character.Name} couldn't give first aid", e); }
+            hasFailedToHelp = true;
+        }
+    }
+
+    private static bool hasFailedToHelp; // only report it once
 
     /// <summary>Does the next step of the dive.</summary>
     protected abstract void Continue(float deltaTime);
@@ -213,10 +230,21 @@ public abstract class Dive : AIObjectiveExploreOutside
         if (homeExit == null || AirlockAt(homeExit.Outside) is not { } here || character.CurrentHull != here.Room) { return false; }
         backInAirlockSince ??= Timing.TotalTimeUnpaused;
         bool isEveryoneHere = team.All(d => !d.IsUp || d.leftHomeTime == null || d.character.Submarine == home);
-        if (!here.ShouldWaitToEnter(isEveryoneHere, Timing.TotalTimeUnpaused - backInAirlockSince.Value, Timing.TotalTimeUnpaused)) { return false; }
+        if (!here.ShouldWaitToEnter(isEveryoneHere, Timing.TotalTimeUnpaused - backInAirlockSince.Value, Timing.TotalTimeUnpaused) && !IsLookingAfterSomeone()) { return false; }
         StandInAirlock();
         return true;
     }
+
+    // Don't leave someone lying there if there's still a chance to get them back on their feet.
+    private bool IsLookingAfterSomeone()
+    {
+        double now = Timing.TotalTimeUnpaused;
+        if (hasFailedToHelp || !team.Any(d => d != this && d.character.IsIncapacitated && firstAid.CanStillHelp(d.character, now))) { return false; }
+        helpingSince ??= now;
+        return now < helpingSince + MaxTimeToHelp;
+    }
+
+    private const double MaxTimeToHelp = 40;
 
     /// <summary>Whether they've got as far as the airlock, on the way back in.</summary>
     protected bool IsBackInAirlock => homeExit != null && character.Submarine == home && character.CurrentHull != null && character.CurrentHull == AirlockAt(homeExit.Outside)?.Room;

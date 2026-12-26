@@ -72,13 +72,29 @@ public abstract class DiveTeam
         // If nobody could be sent out, there's nobody to wait for either, so they just leave.
         if (!sent || IsDone) { return; }
         double now = Timing.TotalTimeUnpaused;
-        bool isWaiting = all.Any(d => !d.diver.Removed && !d.diver.IsDead && !d.dive.IsHome);
+        bool isWaiting = all.Any(d => !d.diver.Removed && !d.diver.IsDead && !d.dive.IsHome && !IsUnconsciousOnBoard(d.diver));
         if (isWaiting && now < sentTime + MaxTimeAway) { doneTime = 0; return; }
         if (doneTime == 0) { doneTime = now + DelayBeforeLeaving; }
         if (now < doneTime) { return; }
         IsDone = true;
+        // The dive is over for them too. If they wake up, they can go back to their usual work.
+        foreach (Character diver in dives.Keys.Where(IsUnconsciousOnBoard).ToList())
+        {
+            Plugin.Log($"{diver.Name} is unconscious, but back on the sub.");
+            Release(diver);
+        }
         // Someone who dies after getting back wasn't lost out there.
         if (all.Count > 0 && all.All(d => d.dive.IsLost && !d.dive.IsHome)) { ReportLoss(); }
+    }
+
+    // There's no point in waiting for them outside a cave or a wreck.
+    private bool IsUnconsciousOnBoard(Character diver) => !diver.Removed && !diver.IsDead && diver.IsIncapacitated && diver.Submarine == sub;
+
+    private void Release(Character diver)
+    {
+        dives.Remove(diver, out Dive dive);
+        diver.ForceOffensiveCombatBehavior = false;
+        if (diver.AIController is HumanAIController ai && ai.ObjectiveManager.ForcedOrder == dive) { ai.ObjectiveManager.ClearForcedOrder(); }
     }
 
     // Let the player know, because it's a hint about what's waiting in that wreck.
@@ -111,9 +127,7 @@ public abstract class DiveTeam
         {
             if (!diver.Removed && !diver.IsDead && !dive.Finished) { continue; }
             if (diver.IsDead) { Plugin.Log($"{diver.Name} died."); }
-            dives.Remove(diver);
-            diver.ForceOffensiveCombatBehavior = false;
-            if (diver.AIController is HumanAIController ai && ai.ObjectiveManager.ForcedOrder == dive) { ai.ObjectiveManager.ClearForcedOrder(); }
+            Release(diver);
         }
         CheckIfDone();
     }
