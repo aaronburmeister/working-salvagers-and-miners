@@ -188,6 +188,21 @@ public static class Voyage
         return destination.Parked || Navigate(sub, destination, target, out spot);
     }
 
+    /// <summary>What a crew is up to, for the log. Null if they aren't salvagers or miners.</summary>
+    public static string Describe(Submarine sub)
+    {
+        if (sub == null || !Destinations.TryGetValue(sub, out Destination destination)) { return null; }
+        string state = destination switch
+        {
+            { Divers: null } => "The crew had already been to their wreck or cave, and was traveling on",
+            { Leaving: true } => $"{destination.Divers.Name} were done and traveling on",
+            { HasArrived: false } => $"{destination.Divers.Name} were still on their way to {destination.Divers.Place}, {Vector2.Distance(sub.WorldPosition, destination.Spot) / 100:0} m away",
+            _ => $"{destination.Divers.Name} were at {destination.Divers.Place}. {destination.Divers.Describe()}"
+        };
+        int alive = Character.CharacterList.Count(c => c.IsHuman && !c.IsDead && !c.Removed && c.Submarine == sub);
+        return $"{state}. People alive on board: {alive}.";
+    }
+
     private static bool HasPlaceToGo(Destination destination)
     {
         if (destination.Divers != null) { return true; }

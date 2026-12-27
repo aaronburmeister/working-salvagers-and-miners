@@ -174,7 +174,7 @@ public static class EncounterPositionScope
             if (canTravel && foundSpot && Voyage.HasRoute(sub, start, parkingSpot))
             {
                 preferredSpawnPos = start;
-                Plugin.Log($"Salvagers are on their way to a wreck, {Vector2.Distance(start, parkingSpot):0} units away.");
+                Plugin.Log($"Salvagers are on their way to a wreck, {Vector2.Distance(start, parkingSpot) / 100:0} m away.");
             }
             else
             {
@@ -216,7 +216,7 @@ public static class EncounterPositionScope
         shouldFlipSub = mine.Spot.X < spawnPos.X || (!canTravel && mine.Mouth.X < spawnPos.X);
         patrolPositions.Add(mine.Spot);
         Voyage.SetParkingSpot(sub, mine, end);
-        Plugin.Log($"Miners are on their way to a cave, {Vector2.Distance(spawnPos, mine.Spot):0} units away.");
+        Plugin.Log($"Miners are on their way to a cave, {Vector2.Distance(spawnPos, mine.Spot) / 100:0} m away.");
     }
 
     // A finalizer runs even if the original method throws, so the flag can't get stuck on.
@@ -253,7 +253,7 @@ public static class AllowSteering
 {
     public static void Postfix(SubmarineEncounterMission __instance, ShipCommandManager ___shipCommandManager)
     {
-        DescribeLevel(__instance.MissionSub);
+        DescribeLevel(__instance);
         if (___shipCommandManager != null && Voyage.HasDestination(__instance.MissionSub))
         {
             ___shipCommandManager.AllowPatrolling = true;
@@ -262,11 +262,25 @@ public static class AllowSteering
     }
 
     // Makes it possible to look at the same level again.
-    private static void DescribeLevel(Submarine sub)
+    private static void DescribeLevel(SubmarineEncounterMission mission)
     {
         LevelData level = Level.Loaded?.LevelData;
         string wrecks = string.Join(", ", Submarine.Loaded.Where(s => s.Info.IsWreck).Select(s => s.Info.Name));
-        ModLog.Write($"--- {sub?.Info.Name} in {level?.Biome?.Identifier.Value}, difficulty {level?.Difficulty:0}, level seed {level?.Seed}, wrecks: {(wrecks.Length > 0 ? wrecks : "none")}");
+        ModLog.Write($"--- {mission.EncounterType} encounter: {mission.Prefab.Identifier}, {mission.MissionSub?.Info.Name} in {level?.Biome?.Identifier.Value}, difficulty {level?.Difficulty:0}, level seed {level?.Seed}, wrecks: {(wrecks.Length > 0 ? wrecks : "none")}");
+    }
+}
+
+// Before the sub is gone. Says how far they got, because it's easy to leave before they're done.
+[HarmonyPatch(typeof(SubmarineEncounterMission), "EndMissionSpecific")]
+public static class DescribeEnd
+{
+    public static void Prefix(SubmarineEncounterMission __instance)
+    {
+        try
+        {
+            if (Voyage.Describe(__instance.MissionSub) is { } state) { Plugin.Log($"The level has ended. {state}"); }
+        }
+        catch (System.Exception e) { Plugin.LogError("Couldn't describe how far they got", e); }
     }
 }
 

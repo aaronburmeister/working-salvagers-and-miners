@@ -87,6 +87,10 @@ public abstract class DiveTeam
         if (all.Count > 0 && all.All(d => d.dive.IsLost && !d.dive.IsHome)) { ReportLoss(); }
     }
 
+    /// <summary>For the log.</summary>
+    public string Describe() => !sent ? "The divers hadn't left yet" :
+        $"Divers and guards: {all.Count(d => d.dive.IsHome)} of {all.Count} back, {all.Count(d => d.diver.IsDead)} dead";
+
     // There's no point in waiting for them outside a cave or a wreck.
     private bool IsUnconsciousOnBoard(Character diver) => !diver.Removed && !diver.IsDead && diver.IsIncapacitated && diver.Submarine == sub;
 
